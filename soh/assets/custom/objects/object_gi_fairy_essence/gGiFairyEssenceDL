@@ -1,0 +1,9 @@
+<DisplayList Version="0">
+	<CallDisplayList Path="objects/object_gi_fairy_essence/mat_gGiFairyEssenceDL_gold"/>
+	<CallDisplayList Path="objects/object_gi_fairy_essence/gGiFairyEssenceDL_tri_0"/>
+	<CallDisplayList Path="objects/object_gi_fairy_essence/mat_gGiFairyEssenceDL_crystal"/>
+	<CallDisplayList Path="objects/object_gi_fairy_essence/gGiFairyEssenceDL_tri_1"/>
+	<CallDisplayList Path="objects/object_gi_fairy_essence/mat_gGiFairyEssenceDL_crystal_light"/>
+	<CallDisplayList Path="objects/object_gi_fairy_essence/gGiFairyEssenceDL_tri_2"/>
+	<EndDisplayList/>
+</DisplayList>

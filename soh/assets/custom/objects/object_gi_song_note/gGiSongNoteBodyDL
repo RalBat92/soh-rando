@@ -1,0 +1,7 @@
+<DisplayList Version="0">
+	<CallDisplayList Path="objects/object_gi_song_note/mat_gGiSongNoteBodyDL_gold"/>
+	<CallDisplayList Path="objects/object_gi_song_note/gGiSongNoteBodyDL_tri_0"/>
+	<CallDisplayList Path="objects/object_gi_song_note/mat_gGiSongNoteBodyDL_gold_dark"/>
+	<CallDisplayList Path="objects/object_gi_song_note/gGiSongNoteBodyDL_tri_1"/>
+	<EndDisplayList/>
+</DisplayList>

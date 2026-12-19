@@ -57,7 +57,7 @@ Las partidas viejas siguen funcionando: si una partida no tiene estas opciones a
 - Una canción solo se reconoce si tienes **todas sus notas**. Tener las notas de otra canción con los mismos botones no basta.
 - **Ocarina libre:** cada nota que encuentres te deja presionar ese botón al tocar libremente. Así funcionan el juego de las ranas, el juego de memoria del Bosque Perdido y la canción del espantapájaros, que no son canciones con notas propias.
 - El menú de pausa (pantalla del randomizer) muestra las 39 notas con su ícono. El viaje desde el menú de pausa (Pause Warp) también respeta las notas.
-- **Modelo 3D:** usan el modelo del botón de ocarina de SoH pintado de dorado.
+- **Modelo 3D:** corchea dorada con el símbolo de su botón (ver sección 4).
 
 ---
 
@@ -72,20 +72,23 @@ Están en `soh/assets/custom/textures/icon_item_static/`, en PNG RGBA de 32×32:
 
 Los saqué de tus imágenes. Si rediseñas un objeto, solo reemplaza el PNG con el mismo nombre y tamaño, y vuelve a compilar.
 
-### Modelos 3D (temporales)
-Mientras no existan modelos propios, al recoger el objeto se ve:
+### Modelos 3D
+Cuando Link levanta un objeto, se ve su modelo propio, low-poly y hecho a partir de tus diseños:
 
-- Esencia Feérica → el cristal azul del Amor de Nayru.
-- Emblema de Agilidad → la Esmeralda Kokiri.
-- Notas → el botón de ocarina correspondiente, en dorado.
+- **Esencia Feérica**: cristal azul facetado, marco dorado con punta de flecha y cuatro alas translúcidas.
+- **Emblema de Agilidad**: bellota de madera con gajos, corona de hojas, tallo dorado enroscado, espiral dorada al frente y punta dorada.
+- **Notas**: corchea dorada con el símbolo del botón (A, ▲, ▼, ◀, ▶) en relieve oscuro.
 
-Para poner tus modelos de Blender:
+El dorado y el cristal usan el mismo brillo metálico que los objetos dorados del juego. La madera y las hojas usan color sólido con la iluminación del juego.
 
-1. Modela en low-poly y exporta con **Fast64** (exportador de OoT) en el formato de display list de SoH. Usa como guía las carpetas ya existentes, por ejemplo `soh/assets/custom/objects/object_gi_climb/`.
-2. Coloca la carpeta exportada en `soh/assets/custom/objects/` (por ejemplo `object_gi_fairy_essence/gGiFairyEssenceDL`).
-3. Agrega su definición en `soh/assets/soh_assets.h`, igual que `gGiClimbDL`.
-4. En `soh/soh/Enhancements/randomizer/draw.cpp` crea una función de dibujo como `Randomizer_DrawLadder` que llame a tu display list, y declárala en `draw.h`.
-5. En `item_list.cpp`, después de la línea de `RG_FAIRY_ESSENCE` (o `RG_AGILITY_EMBLEM`), agrega `itemTable[RG_FAIRY_ESSENCE].SetCustomDrawFunc(TuFuncion);`.
+Los modelos están en `soh/assets/custom/objects/object_gi_fairy_essence`, `object_gi_agility_emblem` y `object_gi_song_note`. Se generan con los scripts de `tools/ralbat-models/`:
+
+```bash
+cd tools/ralbat-models
+python3 build_assets.py ../../soh/assets/custom/objects
+```
+
+Para cambiar formas o colores, edita `fairy_essence.py`, `agility_emblem.py` o `song_note.py`, o los colores de `build_assets.py`, y vuelve a generar. Si prefieres modelar en Blender, exporta con Fast64 sobre esas mismas carpetas y con los mismos nombres de display list.
 
 ---
 

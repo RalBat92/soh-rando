@@ -981,6 +981,22 @@ extern "C" void Randomizer_DrawBossSoul(PlayState* play, GetItemEntry* getItemEn
 }
 
 extern "C" void Randomizer_DrawOcarinaButton(PlayState* play, GetItemEntry* getItemEntry) {
+    const Rando::SongNote* songNote = Rando::GetSongNote(static_cast<RandomizerGet>(getItemEntry->drawItemId));
+    if (songNote != nullptr) {
+        Gfx* symbols[] = {
+            (Gfx*)gGiSongNoteSymbolADL,     (Gfx*)gGiSongNoteSymbolCUpDL,    (Gfx*)gGiSongNoteSymbolCDownDL,
+            (Gfx*)gGiSongNoteSymbolCLeftDL, (Gfx*)gGiSongNoteSymbolCRightDL,
+        };
+        OPEN_DISPS(play->state.gfxCtx);
+        Gfx_SetupDL_25Opa(play->state.gfxCtx);
+        gSPMatrix(POLY_OPA_DISP++, Matrix_NewMtx(play->state.gfxCtx, (char*)__FILE__, __LINE__),
+                  G_MTX_MODELVIEW | G_MTX_LOAD);
+        gSPDisplayList(POLY_OPA_DISP++, (Gfx*)gGiSongNoteBodyDL);
+        gSPDisplayList(POLY_OPA_DISP++, symbols[songNote->button - RG_OCARINA_A_BUTTON]);
+        CLOSE_DISPS(play->state.gfxCtx);
+        return;
+    }
+
     Color_RGB8 aButtonColor = { 80, 150, 255 };
     if (CVarGetInteger(CVAR_COSMETIC("HUD.AButton.Changed"), 0)) {
         aButtonColor = CVarGetColor24(CVAR_COSMETIC("HUD.AButton.Value"), aButtonColor);
@@ -1009,12 +1025,7 @@ extern "C" void Randomizer_DrawOcarinaButton(PlayState* play, GetItemEntry* getI
         cRightButtonColor = CVarGetColor24(CVAR_COSMETIC("HUD.CRightButton.Value"), cRightButtonColor);
     }
 
-    RandomizerGet buttonGet = static_cast<RandomizerGet>(getItemEntry->drawItemId);
-    const Rando::SongNote* songNote = Rando::GetSongNote(buttonGet);
-    if (songNote != nullptr) {
-        buttonGet = songNote->button;
-    }
-    s16 slot = buttonGet - RG_OCARINA_A_BUTTON;
+    s16 slot = getItemEntry->drawItemId - RG_OCARINA_A_BUTTON;
 
     Gfx* dLists[] = {
         (Gfx*)gOcarinaAButtonDL,     (Gfx*)gOcarinaCUpButtonDL,    (Gfx*)gOcarinaCDownButtonDL,
@@ -1024,7 +1035,6 @@ extern "C" void Randomizer_DrawOcarinaButton(PlayState* play, GetItemEntry* getI
     Color_RGB8 colors[] = {
         aButtonColor, cUpButtonColor, cDownButtonColor, cLeftButtonColor, cRightButtonColor,
     };
-    Color_RGB8 color = songNote != nullptr ? Color_RGB8{ 255, 200, 40 } : colors[slot];
 
     OPEN_DISPS(play->state.gfxCtx);
 
@@ -1033,7 +1043,7 @@ extern "C" void Randomizer_DrawOcarinaButton(PlayState* play, GetItemEntry* getI
     gSPMatrix(POLY_XLU_DISP++, Matrix_NewMtx(play->state.gfxCtx, (char*)__FILE__, __LINE__),
               G_MTX_MODELVIEW | G_MTX_LOAD);
 
-    gDPSetGrayscaleColor(POLY_XLU_DISP++, color.r, color.g, color.b, 255);
+    gDPSetGrayscaleColor(POLY_XLU_DISP++, colors[slot].r, colors[slot].g, colors[slot].b, 255);
     gSPGrayscale(POLY_XLU_DISP++, true);
 
     gSPDisplayList(POLY_XLU_DISP++, dLists[slot]);
@@ -1100,6 +1110,33 @@ extern "C" void Randomizer_DrawLadder(PlayState* play, GetItemEntry* getItemEntr
               G_MTX_MODELVIEW | G_MTX_LOAD);
 
     gSPDisplayList(POLY_OPA_DISP++, (Gfx*)gGiClimbDL);
+
+    CLOSE_DISPS(play->state.gfxCtx);
+}
+
+extern "C" void Randomizer_DrawFairyEssence(PlayState* play, GetItemEntry* getItemEntry) {
+    OPEN_DISPS(play->state.gfxCtx);
+
+    Gfx_SetupDL_25Opa(play->state.gfxCtx);
+    gSPMatrix(POLY_OPA_DISP++, Matrix_NewMtx(play->state.gfxCtx, (char*)__FILE__, __LINE__),
+              G_MTX_MODELVIEW | G_MTX_LOAD);
+    gSPDisplayList(POLY_OPA_DISP++, (Gfx*)gGiFairyEssenceDL);
+
+    Gfx_SetupDL_25Xlu(play->state.gfxCtx);
+    gSPMatrix(POLY_XLU_DISP++, Matrix_NewMtx(play->state.gfxCtx, (char*)__FILE__, __LINE__),
+              G_MTX_MODELVIEW | G_MTX_LOAD);
+    gSPDisplayList(POLY_XLU_DISP++, (Gfx*)gGiFairyEssenceWingsDL);
+
+    CLOSE_DISPS(play->state.gfxCtx);
+}
+
+extern "C" void Randomizer_DrawAgilityEmblem(PlayState* play, GetItemEntry* getItemEntry) {
+    OPEN_DISPS(play->state.gfxCtx);
+
+    Gfx_SetupDL_25Opa(play->state.gfxCtx);
+    gSPMatrix(POLY_OPA_DISP++, Matrix_NewMtx(play->state.gfxCtx, (char*)__FILE__, __LINE__),
+              G_MTX_MODELVIEW | G_MTX_LOAD);
+    gSPDisplayList(POLY_OPA_DISP++, (Gfx*)gGiAgilityEmblemDL);
 
     CLOSE_DISPS(play->state.gfxCtx);
 }

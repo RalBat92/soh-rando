@@ -1,0 +1,5 @@
+<DisplayList Version="0">
+	<CallDisplayList Path="objects/object_gi_song_note/mat_gGiSongNoteSymbolADL_symbol"/>
+	<CallDisplayList Path="objects/object_gi_song_note/gGiSongNoteSymbolADL_tri_0"/>
+	<EndDisplayList/>
+</DisplayList>

@@ -1,0 +1,5 @@
+<DisplayList Version="0">
+	<CallDisplayList Path="objects/object_gi_fairy_essence/mat_gGiFairyEssenceWingsDL_wing"/>
+	<CallDisplayList Path="objects/object_gi_fairy_essence/gGiFairyEssenceWingsDL_tri_0"/>
+	<EndDisplayList/>
+</DisplayList>

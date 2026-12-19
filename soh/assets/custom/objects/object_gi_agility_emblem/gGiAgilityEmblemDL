@@ -1,0 +1,13 @@
+<DisplayList Version="0">
+	<CallDisplayList Path="objects/object_gi_agility_emblem/mat_gGiAgilityEmblemDL_wood"/>
+	<CallDisplayList Path="objects/object_gi_agility_emblem/gGiAgilityEmblemDL_tri_0"/>
+	<CallDisplayList Path="objects/object_gi_agility_emblem/mat_gGiAgilityEmblemDL_wood_dark"/>
+	<CallDisplayList Path="objects/object_gi_agility_emblem/gGiAgilityEmblemDL_tri_1"/>
+	<CallDisplayList Path="objects/object_gi_agility_emblem/mat_gGiAgilityEmblemDL_leaf"/>
+	<CallDisplayList Path="objects/object_gi_agility_emblem/gGiAgilityEmblemDL_tri_2"/>
+	<CallDisplayList Path="objects/object_gi_agility_emblem/mat_gGiAgilityEmblemDL_leaf_light"/>
+	<CallDisplayList Path="objects/object_gi_agility_emblem/gGiAgilityEmblemDL_tri_3"/>
+	<CallDisplayList Path="objects/object_gi_agility_emblem/mat_gGiAgilityEmblemDL_gold"/>
+	<CallDisplayList Path="objects/object_gi_agility_emblem/gGiAgilityEmblemDL_tri_4"/>
+	<EndDisplayList/>
+</DisplayList>
