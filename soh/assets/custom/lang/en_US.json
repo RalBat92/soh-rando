@@ -411,6 +411,18 @@
                     "This will require finding the buttons before being able to use them in songs."
                 ]
             },
+            "ocarina_notes_per_song": {
+                "name": "Ocarina Notes Per Song",
+                "description": [
+                    "Requires Shuffle Ocarina Buttons.\n",
+                    "\n",
+                    "Instead of the 5 Ocarina buttons, every song gets its own set of notes (39 items in total).\n",
+                    "A song can only be played once all of its own notes have been found, even if other songs ",
+                    "use the same buttons.\n",
+                    "\n",
+                    "Each note found also lets you press that button while playing freely."
+                ]
+            },
             "shuffle_swim": {
                 "name": "Shuffle Swim",
                 "description": [
@@ -432,6 +444,24 @@
             "shuffle_crawl": {
                 "name": "Shuffle Crawl",
                 "description": "Shuffles the ability to use crawlspaces into the item pool."
+            },
+            "shuffle_z_target": {
+                "name": "Shuffle Z-Targeting",
+                "description": [
+                    "Shuffles the Fairy Essence into the item pool.\n",
+                    "\n",
+                    "Until it is found, the Z button does nothing: no lock-on, no parallel mode, no jump attacks, ",
+                    "sidehops or backflips."
+                ]
+            },
+            "shuffle_roll": {
+                "name": "Shuffle Roll",
+                "description": [
+                    "Shuffles the Agility Emblem into the item pool.\n",
+                    "\n",
+                    "Until it is found, Link cannot roll. Bonking trees and breaking large crates by rolling also ",
+                    "require it."
+                ]
             },
             "shuffle_speak": {
                 "name": "Shuffle Jabber Nuts",

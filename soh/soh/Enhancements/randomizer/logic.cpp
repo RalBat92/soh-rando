@@ -1,6 +1,7 @@
 #include <spdlog/spdlog.h>
 
 #include "logic.h"
+#include "SongNotes.h"
 #include "bean_patches.h"
 #include "../debugger/performanceTimer.h"
 #include "soh/Enhancements/randomizer/randomizerEnums.h"
@@ -150,6 +151,8 @@ bool Logic::HasItem(RandomizerGet itemName) {
         case RG_CLIMB:
         case RG_CRAWL:
         case RG_OPEN_CHEST:
+        case RG_FAIRY_ESSENCE:
+        case RG_AGILITY_EMBLEM:
         case RG_ZELDAS_LETTER:
         case RG_WEIRD_EGG:
         case RG_GREG_RUPEE:
@@ -176,6 +179,46 @@ bool Logic::HasItem(RandomizerGet itemName) {
         case RG_OCARINA_C_RIGHT_BUTTON:
         case RG_OCARINA_C_DOWN_BUTTON:
         case RG_OCARINA_C_UP_BUTTON:
+            // Ocarina Notes Per Song
+        case RG_ZELDAS_LULLABY_NOTE_C_LEFT:
+        case RG_ZELDAS_LULLABY_NOTE_C_UP:
+        case RG_ZELDAS_LULLABY_NOTE_C_RIGHT:
+        case RG_EPONAS_SONG_NOTE_C_UP:
+        case RG_EPONAS_SONG_NOTE_C_LEFT:
+        case RG_EPONAS_SONG_NOTE_C_RIGHT:
+        case RG_SARIAS_SONG_NOTE_C_DOWN:
+        case RG_SARIAS_SONG_NOTE_C_RIGHT:
+        case RG_SARIAS_SONG_NOTE_C_LEFT:
+        case RG_SUNS_SONG_NOTE_C_RIGHT:
+        case RG_SUNS_SONG_NOTE_C_DOWN:
+        case RG_SUNS_SONG_NOTE_C_UP:
+        case RG_SONG_OF_TIME_NOTE_C_RIGHT:
+        case RG_SONG_OF_TIME_NOTE_A:
+        case RG_SONG_OF_TIME_NOTE_C_DOWN:
+        case RG_SONG_OF_STORMS_NOTE_A:
+        case RG_SONG_OF_STORMS_NOTE_C_DOWN:
+        case RG_SONG_OF_STORMS_NOTE_C_UP:
+        case RG_MINUET_OF_FOREST_NOTE_A:
+        case RG_MINUET_OF_FOREST_NOTE_C_UP:
+        case RG_MINUET_OF_FOREST_NOTE_C_LEFT:
+        case RG_MINUET_OF_FOREST_NOTE_C_RIGHT:
+        case RG_BOLERO_OF_FIRE_NOTE_C_DOWN:
+        case RG_BOLERO_OF_FIRE_NOTE_A:
+        case RG_BOLERO_OF_FIRE_NOTE_C_RIGHT:
+        case RG_SERENADE_OF_WATER_NOTE_A:
+        case RG_SERENADE_OF_WATER_NOTE_C_DOWN:
+        case RG_SERENADE_OF_WATER_NOTE_C_RIGHT:
+        case RG_SERENADE_OF_WATER_NOTE_C_LEFT:
+        case RG_REQUIEM_OF_SPIRIT_NOTE_A:
+        case RG_REQUIEM_OF_SPIRIT_NOTE_C_DOWN:
+        case RG_REQUIEM_OF_SPIRIT_NOTE_C_RIGHT:
+        case RG_NOCTURNE_OF_SHADOW_NOTE_C_LEFT:
+        case RG_NOCTURNE_OF_SHADOW_NOTE_C_RIGHT:
+        case RG_NOCTURNE_OF_SHADOW_NOTE_A:
+        case RG_NOCTURNE_OF_SHADOW_NOTE_C_DOWN:
+        case RG_PRELUDE_OF_LIGHT_NOTE_C_UP:
+        case RG_PRELUDE_OF_LIGHT_NOTE_C_RIGHT:
+        case RG_PRELUDE_OF_LIGHT_NOTE_C_LEFT:
             // Bean Souls
         case RG_DEATH_MOUNTAIN_CRATER_BEAN_SOUL:
         case RG_DEATH_MOUNTAIN_TRAIL_BEAN_SOUL:
@@ -633,27 +676,48 @@ bool Logic::CanUse(RandomizerGet itemName) {
         case RG_ZELDAS_LULLABY:
         case RG_EPONAS_SONG:
         case RG_PRELUDE_OF_LIGHT:
+            if (NotesPerSong()) {
+                return CanUse(RG_FAIRY_OCARINA) && HasSongNotes(itemName);
+            }
             return CanUse(RG_FAIRY_OCARINA) && HasItem(RG_OCARINA_C_LEFT_BUTTON) &&
                    HasItem(RG_OCARINA_C_RIGHT_BUTTON) && HasItem(RG_OCARINA_C_UP_BUTTON);
         case RG_SARIAS_SONG:
+            if (NotesPerSong()) {
+                return CanUse(RG_FAIRY_OCARINA) && HasSongNotes(itemName);
+            }
             return CanUse(RG_FAIRY_OCARINA) && HasItem(RG_OCARINA_C_LEFT_BUTTON) &&
                    HasItem(RG_OCARINA_C_RIGHT_BUTTON) && HasItem(RG_OCARINA_C_DOWN_BUTTON);
         case RG_SUNS_SONG:
+            if (NotesPerSong()) {
+                return CanUse(RG_FAIRY_OCARINA) && HasSongNotes(itemName);
+            }
             return CanUse(RG_FAIRY_OCARINA) && HasItem(RG_OCARINA_C_RIGHT_BUTTON) && HasItem(RG_OCARINA_C_UP_BUTTON) &&
                    HasItem(RG_OCARINA_C_DOWN_BUTTON);
         case RG_SONG_OF_TIME:
         case RG_BOLERO_OF_FIRE:
         case RG_REQUIEM_OF_SPIRIT:
+            if (NotesPerSong()) {
+                return CanUse(RG_FAIRY_OCARINA) && HasSongNotes(itemName);
+            }
             return CanUse(RG_FAIRY_OCARINA) && HasItem(RG_OCARINA_A_BUTTON) && HasItem(RG_OCARINA_C_RIGHT_BUTTON) &&
                    HasItem(RG_OCARINA_C_DOWN_BUTTON);
         case RG_SONG_OF_STORMS:
+            if (NotesPerSong()) {
+                return HasItem(RG_FAIRY_OCARINA) && HasSongNotes(itemName);
+            }
             return HasItem(RG_FAIRY_OCARINA) && HasItem(RG_OCARINA_A_BUTTON) && HasItem(RG_OCARINA_C_UP_BUTTON) &&
                    HasItem(RG_OCARINA_C_DOWN_BUTTON);
         case RG_MINUET_OF_FOREST:
+            if (NotesPerSong()) {
+                return CanUse(RG_FAIRY_OCARINA) && HasSongNotes(itemName);
+            }
             return CanUse(RG_FAIRY_OCARINA) && HasItem(RG_OCARINA_A_BUTTON) && HasItem(RG_OCARINA_C_LEFT_BUTTON) &&
                    HasItem(RG_OCARINA_C_RIGHT_BUTTON) && HasItem(RG_OCARINA_C_UP_BUTTON);
         case RG_SERENADE_OF_WATER:
         case RG_NOCTURNE_OF_SHADOW:
+            if (NotesPerSong()) {
+                return CanUse(RG_FAIRY_OCARINA) && HasSongNotes(itemName);
+            }
             return CanUse(RG_FAIRY_OCARINA) && HasItem(RG_OCARINA_A_BUTTON) && HasItem(RG_OCARINA_C_LEFT_BUTTON) &&
                    HasItem(RG_OCARINA_C_RIGHT_BUTTON) && HasItem(RG_OCARINA_C_DOWN_BUTTON);
 
@@ -757,6 +821,7 @@ bool Logic::CanDoGlitch(GlitchType glitch) {
 // ammo capacity
 bool Logic::CanKillEnemy(RandomizerEnemy enemy, EnemyDistance distance, bool wallOrFloor, uint8_t quantity, bool timer,
                          bool inWater) {
+    distance = JumpAttackDistance(distance);
     bool killed = false;
     switch (enemy) {
         case RE_GERUDO_GUARD:
@@ -1515,6 +1580,26 @@ bool Logic::HasBottle() {
     return BottleCount() >= 1;
 }
 
+bool Logic::NotesPerSong() {
+    return ctx->GetOption(RSK_SHUFFLE_OCARINA_BUTTONS) && ctx->GetOption(RSK_OCARINA_NOTES_PER_SONG);
+}
+
+bool Logic::HasSongNotes(RandomizerGet song) {
+    for (const SongNote& songNote : SongNotes) {
+        if (songNote.song == song && !HasItem(songNote.note)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+EnemyDistance Logic::JumpAttackDistance(EnemyDistance distance) {
+    if (distance > ED_CLOSE && distance <= ED_LONG_JUMPSLASH && !HasItem(RG_FAIRY_ESSENCE)) {
+        return ED_BOMB_THROW;
+    }
+    return distance;
+}
+
 bool Logic::CanUseSword() {
     return CanUse(RG_KOKIRI_SWORD) || CanUse(RG_MASTER_SWORD) || CanUse(RG_BIGGORON_SWORD);
 }
@@ -1534,6 +1619,7 @@ bool Logic::CanClearStalagmite() {
 }
 
 bool Logic::CanHitSwitch(EnemyDistance distance, bool inWater) {
+    distance = JumpAttackDistance(distance);
     bool hit = false;
     switch (distance) {
         case ED_CLOSE:
@@ -1622,6 +1708,7 @@ bool Logic::BlueFire() {
 }
 
 bool Logic::CanBreakPots(EnemyDistance distance, bool wallOrFloor, bool inWater) {
+    distance = JumpAttackDistance(distance);
     bool hit = false;
     switch (distance) {
         case ED_CLOSE:
@@ -1656,7 +1743,7 @@ bool Logic::CanBreakPots(EnemyDistance distance, bool wallOrFloor, bool inWater)
 }
 
 bool Logic::CanBreakCrates() {
-    return true;
+    return HasItem(RG_AGILITY_EMBLEM) || BlastOrSmash();
 }
 
 bool Logic::CanBreakSmallCrates() {
@@ -1668,7 +1755,7 @@ bool Logic::CanBreakRocks() {
 }
 
 bool Logic::CanBonkTrees() {
-    return true;
+    return HasItem(RG_AGILITY_EMBLEM);
 }
 
 bool Logic::CanRead() {
@@ -1976,6 +2063,47 @@ std::map<RandomizerGet, uint32_t> StaticData::RandoGetToRandInf = {
     { RG_CLIMB, RAND_INF_CAN_CLIMB },
     { RG_CRAWL, RAND_INF_CAN_CRAWL },
     { RG_OPEN_CHEST, RAND_INF_CAN_OPEN_CHEST },
+    { RG_FAIRY_ESSENCE, RAND_INF_CAN_Z_TARGET },
+    { RG_AGILITY_EMBLEM, RAND_INF_CAN_ROLL },
+    { RG_ZELDAS_LULLABY_NOTE_C_LEFT, RAND_INF_HAS_ZELDAS_LULLABY_NOTE_C_LEFT },
+    { RG_ZELDAS_LULLABY_NOTE_C_UP, RAND_INF_HAS_ZELDAS_LULLABY_NOTE_C_UP },
+    { RG_ZELDAS_LULLABY_NOTE_C_RIGHT, RAND_INF_HAS_ZELDAS_LULLABY_NOTE_C_RIGHT },
+    { RG_EPONAS_SONG_NOTE_C_UP, RAND_INF_HAS_EPONAS_SONG_NOTE_C_UP },
+    { RG_EPONAS_SONG_NOTE_C_LEFT, RAND_INF_HAS_EPONAS_SONG_NOTE_C_LEFT },
+    { RG_EPONAS_SONG_NOTE_C_RIGHT, RAND_INF_HAS_EPONAS_SONG_NOTE_C_RIGHT },
+    { RG_SARIAS_SONG_NOTE_C_DOWN, RAND_INF_HAS_SARIAS_SONG_NOTE_C_DOWN },
+    { RG_SARIAS_SONG_NOTE_C_RIGHT, RAND_INF_HAS_SARIAS_SONG_NOTE_C_RIGHT },
+    { RG_SARIAS_SONG_NOTE_C_LEFT, RAND_INF_HAS_SARIAS_SONG_NOTE_C_LEFT },
+    { RG_SUNS_SONG_NOTE_C_RIGHT, RAND_INF_HAS_SUNS_SONG_NOTE_C_RIGHT },
+    { RG_SUNS_SONG_NOTE_C_DOWN, RAND_INF_HAS_SUNS_SONG_NOTE_C_DOWN },
+    { RG_SUNS_SONG_NOTE_C_UP, RAND_INF_HAS_SUNS_SONG_NOTE_C_UP },
+    { RG_SONG_OF_TIME_NOTE_C_RIGHT, RAND_INF_HAS_SONG_OF_TIME_NOTE_C_RIGHT },
+    { RG_SONG_OF_TIME_NOTE_A, RAND_INF_HAS_SONG_OF_TIME_NOTE_A },
+    { RG_SONG_OF_TIME_NOTE_C_DOWN, RAND_INF_HAS_SONG_OF_TIME_NOTE_C_DOWN },
+    { RG_SONG_OF_STORMS_NOTE_A, RAND_INF_HAS_SONG_OF_STORMS_NOTE_A },
+    { RG_SONG_OF_STORMS_NOTE_C_DOWN, RAND_INF_HAS_SONG_OF_STORMS_NOTE_C_DOWN },
+    { RG_SONG_OF_STORMS_NOTE_C_UP, RAND_INF_HAS_SONG_OF_STORMS_NOTE_C_UP },
+    { RG_MINUET_OF_FOREST_NOTE_A, RAND_INF_HAS_MINUET_OF_FOREST_NOTE_A },
+    { RG_MINUET_OF_FOREST_NOTE_C_UP, RAND_INF_HAS_MINUET_OF_FOREST_NOTE_C_UP },
+    { RG_MINUET_OF_FOREST_NOTE_C_LEFT, RAND_INF_HAS_MINUET_OF_FOREST_NOTE_C_LEFT },
+    { RG_MINUET_OF_FOREST_NOTE_C_RIGHT, RAND_INF_HAS_MINUET_OF_FOREST_NOTE_C_RIGHT },
+    { RG_BOLERO_OF_FIRE_NOTE_C_DOWN, RAND_INF_HAS_BOLERO_OF_FIRE_NOTE_C_DOWN },
+    { RG_BOLERO_OF_FIRE_NOTE_A, RAND_INF_HAS_BOLERO_OF_FIRE_NOTE_A },
+    { RG_BOLERO_OF_FIRE_NOTE_C_RIGHT, RAND_INF_HAS_BOLERO_OF_FIRE_NOTE_C_RIGHT },
+    { RG_SERENADE_OF_WATER_NOTE_A, RAND_INF_HAS_SERENADE_OF_WATER_NOTE_A },
+    { RG_SERENADE_OF_WATER_NOTE_C_DOWN, RAND_INF_HAS_SERENADE_OF_WATER_NOTE_C_DOWN },
+    { RG_SERENADE_OF_WATER_NOTE_C_RIGHT, RAND_INF_HAS_SERENADE_OF_WATER_NOTE_C_RIGHT },
+    { RG_SERENADE_OF_WATER_NOTE_C_LEFT, RAND_INF_HAS_SERENADE_OF_WATER_NOTE_C_LEFT },
+    { RG_REQUIEM_OF_SPIRIT_NOTE_A, RAND_INF_HAS_REQUIEM_OF_SPIRIT_NOTE_A },
+    { RG_REQUIEM_OF_SPIRIT_NOTE_C_DOWN, RAND_INF_HAS_REQUIEM_OF_SPIRIT_NOTE_C_DOWN },
+    { RG_REQUIEM_OF_SPIRIT_NOTE_C_RIGHT, RAND_INF_HAS_REQUIEM_OF_SPIRIT_NOTE_C_RIGHT },
+    { RG_NOCTURNE_OF_SHADOW_NOTE_C_LEFT, RAND_INF_HAS_NOCTURNE_OF_SHADOW_NOTE_C_LEFT },
+    { RG_NOCTURNE_OF_SHADOW_NOTE_C_RIGHT, RAND_INF_HAS_NOCTURNE_OF_SHADOW_NOTE_C_RIGHT },
+    { RG_NOCTURNE_OF_SHADOW_NOTE_A, RAND_INF_HAS_NOCTURNE_OF_SHADOW_NOTE_A },
+    { RG_NOCTURNE_OF_SHADOW_NOTE_C_DOWN, RAND_INF_HAS_NOCTURNE_OF_SHADOW_NOTE_C_DOWN },
+    { RG_PRELUDE_OF_LIGHT_NOTE_C_UP, RAND_INF_HAS_PRELUDE_OF_LIGHT_NOTE_C_UP },
+    { RG_PRELUDE_OF_LIGHT_NOTE_C_RIGHT, RAND_INF_HAS_PRELUDE_OF_LIGHT_NOTE_C_RIGHT },
+    { RG_PRELUDE_OF_LIGHT_NOTE_C_LEFT, RAND_INF_HAS_PRELUDE_OF_LIGHT_NOTE_C_LEFT },
     { RG_CHILD_WALLET, RAND_INF_HAS_WALLET },
     { RG_QUIVER_INF, RAND_INF_HAS_INFINITE_QUIVER },
     { RG_BOMB_BAG_INF, RAND_INF_HAS_INFINITE_BOMB_BAG },
@@ -2246,6 +2374,61 @@ void Logic::ApplyItemEffect(Item& item, bool state) {
                 case RG_CRAWL:
                     SetRandoInf(RAND_INF_CAN_CRAWL, state);
                     break;
+                case RG_FAIRY_ESSENCE:
+                    SetRandoInf(RAND_INF_CAN_Z_TARGET, state);
+                    break;
+                case RG_AGILITY_EMBLEM:
+                    SetRandoInf(RAND_INF_CAN_ROLL, state);
+                    break;
+                case RG_ZELDAS_LULLABY_NOTE_C_LEFT:
+                case RG_ZELDAS_LULLABY_NOTE_C_UP:
+                case RG_ZELDAS_LULLABY_NOTE_C_RIGHT:
+                case RG_EPONAS_SONG_NOTE_C_UP:
+                case RG_EPONAS_SONG_NOTE_C_LEFT:
+                case RG_EPONAS_SONG_NOTE_C_RIGHT:
+                case RG_SARIAS_SONG_NOTE_C_DOWN:
+                case RG_SARIAS_SONG_NOTE_C_RIGHT:
+                case RG_SARIAS_SONG_NOTE_C_LEFT:
+                case RG_SUNS_SONG_NOTE_C_RIGHT:
+                case RG_SUNS_SONG_NOTE_C_DOWN:
+                case RG_SUNS_SONG_NOTE_C_UP:
+                case RG_SONG_OF_TIME_NOTE_C_RIGHT:
+                case RG_SONG_OF_TIME_NOTE_A:
+                case RG_SONG_OF_TIME_NOTE_C_DOWN:
+                case RG_SONG_OF_STORMS_NOTE_A:
+                case RG_SONG_OF_STORMS_NOTE_C_DOWN:
+                case RG_SONG_OF_STORMS_NOTE_C_UP:
+                case RG_MINUET_OF_FOREST_NOTE_A:
+                case RG_MINUET_OF_FOREST_NOTE_C_UP:
+                case RG_MINUET_OF_FOREST_NOTE_C_LEFT:
+                case RG_MINUET_OF_FOREST_NOTE_C_RIGHT:
+                case RG_BOLERO_OF_FIRE_NOTE_C_DOWN:
+                case RG_BOLERO_OF_FIRE_NOTE_A:
+                case RG_BOLERO_OF_FIRE_NOTE_C_RIGHT:
+                case RG_SERENADE_OF_WATER_NOTE_A:
+                case RG_SERENADE_OF_WATER_NOTE_C_DOWN:
+                case RG_SERENADE_OF_WATER_NOTE_C_RIGHT:
+                case RG_SERENADE_OF_WATER_NOTE_C_LEFT:
+                case RG_REQUIEM_OF_SPIRIT_NOTE_A:
+                case RG_REQUIEM_OF_SPIRIT_NOTE_C_DOWN:
+                case RG_REQUIEM_OF_SPIRIT_NOTE_C_RIGHT:
+                case RG_NOCTURNE_OF_SHADOW_NOTE_C_LEFT:
+                case RG_NOCTURNE_OF_SHADOW_NOTE_C_RIGHT:
+                case RG_NOCTURNE_OF_SHADOW_NOTE_A:
+                case RG_NOCTURNE_OF_SHADOW_NOTE_C_DOWN:
+                case RG_PRELUDE_OF_LIGHT_NOTE_C_UP:
+                case RG_PRELUDE_OF_LIGHT_NOTE_C_RIGHT:
+                case RG_PRELUDE_OF_LIGHT_NOTE_C_LEFT: {
+                    const SongNote* songNote = GetSongNote(randoGet);
+                    SetRandoInf(songNote->noteFlag, state);
+                    bool hasButton = false;
+                    for (const SongNote& other : SongNotes) {
+                        if (other.button == songNote->button && CheckRandoInf(other.noteFlag)) {
+                            hasButton = true;
+                        }
+                    }
+                    SetRandoInf(songNote->buttonFlag, hasButton);
+                } break;
                 case RG_OPEN_CHEST:
                     if (ctx->GetOption(RSK_SHUFFLE_OPEN_CHEST).Is(RO_OPEN_CHEST_PROGRESSIVE)) {
                         if (state ? CheckRandoInf(RAND_INF_CAN_OPEN_CHEST)
@@ -3139,6 +3322,14 @@ void Logic::Reset(bool resetSaveContext /*= true*/) {
 
         if (ctx->GetOption(RSK_SHUFFLE_CRAWL).Is(false)) {
             SetRandoInf(RAND_INF_CAN_CRAWL, true);
+        }
+
+        if (ctx->GetOption(RSK_SHUFFLE_Z_TARGET).Is(false)) {
+            SetRandoInf(RAND_INF_CAN_Z_TARGET, true);
+        }
+
+        if (ctx->GetOption(RSK_SHUFFLE_ROLL).Is(false)) {
+            SetRandoInf(RAND_INF_CAN_ROLL, true);
         }
 
         if (ctx->GetOption(RSK_SHUFFLE_OPEN_CHEST).Is(false)) {

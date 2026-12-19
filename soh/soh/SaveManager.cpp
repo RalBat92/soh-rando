@@ -1003,10 +1003,12 @@ void SaveManager::InitFileNormal() {
 
 // Debug saves start with shuffled abilities
 static void SetDebugRandoAbilities() {
-    static const std::array<RandomizerInf, 22> sFlags = {
+    static const std::array<RandomizerInf, 24> sFlags = {
         RAND_INF_CAN_SWIM,
         RAND_INF_CAN_CLIMB,
         RAND_INF_CAN_CRAWL,
+        RAND_INF_CAN_Z_TARGET,
+        RAND_INF_CAN_ROLL,
         RAND_INF_CAN_GRAB,
         RAND_INF_CAN_OPEN_CHEST,
         RAND_INF_CAN_OPEN_LARGE_CHEST,

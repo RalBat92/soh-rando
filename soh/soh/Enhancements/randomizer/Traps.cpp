@@ -1004,6 +1004,14 @@ static void InitTrickNames() {
     trickNameTable[RG_OPEN_CHEST] = {
         { Text{ "Open Cheats", TODO_TRANSLATE, "Truhenplünderer" }, Text{ "", TODO_TRANSLATE, "" } },
     };
+    trickNameTable[RG_FAIRY_ESSENCE] = {
+        { Text{ "Fairy Essense", "Essence Férique", "Feenesenz" }, Text{ "the ", "l'", "die " } },
+        { Text{ "Faerie Extract", "Extrait de Fée", "Feenextrakt" }, Text{ "the ", "l'", "der " } },
+    };
+    trickNameTable[RG_AGILITY_EMBLEM] = {
+        { Text{ "Agility Enblem", "Emblème d'Agiliter", "Emblem der Agilitat" }, Text{ "the ", "l'", "das " } },
+        { Text{ "Fragility Emblem", "Emblème de Fragilité", "Emblem der Fragilität" }, Text{ "the ", "l'", "das " } },
+    };
 
     trickNameTable[RG_OCARINA_A_BUTTON] = {
         { Text{ "Ocarina J Button", "Touche Ha de l'Ocarina", "J-Taste der Okarina" }, Text{ "the ", "la ", "die " } },

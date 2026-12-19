@@ -5,6 +5,7 @@
 
 #include "kaleido.h"
 #include "soh/Enhancements/randomizer/SeedContext.h"
+#include "soh/Enhancements/randomizer/SongNotes.h"
 #include "soh/ShipInit.hpp"
 #include "soh/ShipUtils.h"
 #include "soh/OTRGlobals.h"
@@ -153,6 +154,14 @@ Kaleido::Kaleido() {
     }
     if (ctx->GetOption(RSK_SHUFFLE_OCARINA_BUTTONS)) {
         mEntries.push_back(std::make_shared<KaleidoEntryOcarinaButtons>());
+        if (ctx->GetOption(RSK_OCARINA_NOTES_PER_SONG)) {
+            for (const Rando::SongNote& songNote : Rando::SongNotes) {
+                Rando::Item& noteItem = Rando::StaticData::RetrieveItem(songNote.note);
+                mEntries.push_back(std::make_shared<KaleidoEntryIconFlag>(
+                    noteItem.GetCustomIcon(), G_IM_FMT_RGBA, G_IM_SIZ_32b, 32, 32, Color_RGBA8{ 255, 255, 255, 255 },
+                    FlagType::FLAG_RANDOMIZER_INF, songNote.noteFlag, noteItem.GetName().english));
+            }
+        }
     }
     if (ctx->GetOption(RSK_SHUFFLE_SCARECROWS_SONG)) {
         mEntries.push_back(std::make_shared<KaleidoEntryIconFlag>(
@@ -201,6 +210,16 @@ Kaleido::Kaleido() {
         mEntries.push_back(std::make_shared<KaleidoEntryIconFlag>(gButtonBackgroundTex, G_IM_FMT_IA, G_IM_SIZ_8b, 32,
                                                                   32, aButtonColor, FlagType::FLAG_RANDOMIZER_INF,
                                                                   RAND_INF_CAN_GRAB, "Grab"));
+    }
+    if (ctx->GetOption(RSK_SHUFFLE_Z_TARGET)) {
+        mEntries.push_back(std::make_shared<KaleidoEntryIconFlag>(
+            gFairyEssenceTex, G_IM_FMT_RGBA, G_IM_SIZ_32b, 32, 32, Color_RGBA8{ 255, 255, 255, 255 },
+            FlagType::FLAG_RANDOMIZER_INF, RAND_INF_CAN_Z_TARGET, "Fairy Essence (Z-Target)"));
+    }
+    if (ctx->GetOption(RSK_SHUFFLE_ROLL)) {
+        mEntries.push_back(std::make_shared<KaleidoEntryIconFlag>(
+            gAgilityEmblemTex, G_IM_FMT_RGBA, G_IM_SIZ_32b, 32, 32, Color_RGBA8{ 255, 255, 255, 255 },
+            FlagType::FLAG_RANDOMIZER_INF, RAND_INF_CAN_ROLL, "Agility Emblem (Roll)"));
     }
     if (ctx->GetOption(RSK_SHUFFLE_SPEAK)) {
         int rg = RG_SPEAK_DEKU;

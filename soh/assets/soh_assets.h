@@ -464,6 +464,27 @@ static const ALIGN_ASSET(2) char gOpenChestsTex[] = dgOpenChestsTex;
 #define dgGrabTex "__OTR__textures/icon_item_static/gGrabTex"
 static const ALIGN_ASSET(2) char gGrabTex[] = dgGrabTex;
 
+#define dgFairyEssenceTex "__OTR__textures/icon_item_static/gFairyEssenceTex"
+static const ALIGN_ASSET(2) char gFairyEssenceTex[] = dgFairyEssenceTex;
+
+#define dgAgilityEmblemTex "__OTR__textures/icon_item_static/gAgilityEmblemTex"
+static const ALIGN_ASSET(2) char gAgilityEmblemTex[] = dgAgilityEmblemTex;
+
+#define dgSongNoteATex "__OTR__textures/icon_item_static/gSongNoteATex"
+static const ALIGN_ASSET(2) char gSongNoteATex[] = dgSongNoteATex;
+
+#define dgSongNoteCUpTex "__OTR__textures/icon_item_static/gSongNoteCUpTex"
+static const ALIGN_ASSET(2) char gSongNoteCUpTex[] = dgSongNoteCUpTex;
+
+#define dgSongNoteCDownTex "__OTR__textures/icon_item_static/gSongNoteCDownTex"
+static const ALIGN_ASSET(2) char gSongNoteCDownTex[] = dgSongNoteCDownTex;
+
+#define dgSongNoteCLeftTex "__OTR__textures/icon_item_static/gSongNoteCLeftTex"
+static const ALIGN_ASSET(2) char gSongNoteCLeftTex[] = dgSongNoteCLeftTex;
+
+#define dgSongNoteCRightTex "__OTR__textures/icon_item_static/gSongNoteCRightTex"
+static const ALIGN_ASSET(2) char gSongNoteCRightTex[] = dgSongNoteCRightTex;
+
 #define dgRocsFeatherItemNameENGTex "__OTR__textures/item_name_static/gRocsFeatherItemNameENGTex"
 static const ALIGN_ASSET(2) char gRocsFeatherItemNameENGTex[] = dgRocsFeatherItemNameENGTex;
 

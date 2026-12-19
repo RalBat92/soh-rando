@@ -16,6 +16,7 @@
 #include "soh/Enhancements/randomizer/logic.h"
 #include "soh/Enhancements/randomizer/rando_hash.h"
 #include "soh/Enhancements/randomizer/Traps.h"
+#include "soh/Enhancements/randomizer/SongNotes.h"
 
 extern "C" {
 #include <soh_assets.h>
@@ -411,8 +412,9 @@ void PlandomizerItemImageCorrection(Rando::Item randoItem) {
         textureID = gui->GetTextureByName("BOSS_SOUL");
     }
 
-    if (randoItem.GetRandomizerGet() >= RG_OCARINA_A_BUTTON &&
-        randoItem.GetRandomizerGet() <= RG_OCARINA_C_RIGHT_BUTTON) {
+    if ((randoItem.GetRandomizerGet() >= RG_OCARINA_A_BUTTON &&
+         randoItem.GetRandomizerGet() <= RG_OCARINA_C_RIGHT_BUTTON) ||
+        Rando::IsSongNote(randoItem.GetRandomizerGet())) {
         textureID = gui->GetTextureByName("ITEM_OCARINA_TIME");
     }
 

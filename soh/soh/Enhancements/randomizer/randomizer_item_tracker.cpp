@@ -178,6 +178,14 @@ std::vector<ItemTrackerItem> openChestItems = {
     ITEM_TRACKER_RG(RG_OPEN_CHEST, "", 0, DrawItem),
 };
 
+std::vector<ItemTrackerItem> zTargetItems = {
+    ITEM_TRACKER_RG(RG_FAIRY_ESSENCE, "", 0, DrawItem),
+};
+
+std::vector<ItemTrackerItem> rollItems = {
+    ITEM_TRACKER_RG(RG_AGILITY_EMBLEM, "", 0, DrawItem),
+};
+
 std::vector<ItemTrackerItem> scarecrowsSongItems = {
     ITEM_TRACKER_RG(RG_SCARECROWS_SONG, "", 0, DrawItem),
 };
@@ -1218,6 +1226,12 @@ void DrawItem(ItemTrackerItem item) {
             case RG_OPEN_CHEST:
                 itemName = "Open";
                 break;
+            case RG_FAIRY_ESSENCE:
+                itemName = "Fairy Essence";
+                break;
+            case RG_AGILITY_EMBLEM:
+                itemName = "Agility Emblem";
+                break;
             case RG_SCARECROWS_SONG:
                 itemName = "Scarecrow's Song";
                 break;
@@ -1659,6 +1673,12 @@ void UpdateVectors() {
     }
     if (IS_RANDO && RAND_GET_OPTION(RSK_SHUFFLE_OPEN_CHEST)) {
         mainWindowItems.insert(mainWindowItems.end(), openChestItems.begin(), openChestItems.end());
+    }
+    if (IS_RANDO && RAND_GET_OPTION(RSK_SHUFFLE_Z_TARGET)) {
+        mainWindowItems.insert(mainWindowItems.end(), zTargetItems.begin(), zTargetItems.end());
+    }
+    if (IS_RANDO && RAND_GET_OPTION(RSK_SHUFFLE_ROLL)) {
+        mainWindowItems.insert(mainWindowItems.end(), rollItems.begin(), rollItems.end());
     }
     if (IS_RANDO && RAND_GET_OPTION(RSK_SHUFFLE_SCARECROWS_SONG)) {
         mainWindowItems.insert(mainWindowItems.end(), scarecrowsSongItems.begin(), scarecrowsSongItems.end());

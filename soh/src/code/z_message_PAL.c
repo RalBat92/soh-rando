@@ -2917,7 +2917,8 @@ void Message_StartOcarina(PlayState* play, u16 ocarinaActionId) {
     osSyncPrintf(VT_FGCOL(GREEN));
 
     for (i = sOcarinaSongBitFlags = 0; i < (QUEST_KOKIRI_EMERALD - QUEST_SONG_MINUET); i++) {
-        if (CHECK_QUEST_ITEM(QUEST_SONG_MINUET + i)) {
+        if (GameInteractor_Should(VB_HAVE_OCARINA_SONG, CHECK_QUEST_ITEM(QUEST_SONG_MINUET + i),
+                                  QUEST_SONG_MINUET + i)) {
             osSyncPrintf("ocarina_check_bit[%d]=%x\n", i, sOcarinaSongFlagsMap[i]);
             sOcarinaSongBitFlags |= sOcarinaSongFlagsMap[i];
         }

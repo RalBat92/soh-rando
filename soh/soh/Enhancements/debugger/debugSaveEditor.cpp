@@ -19,6 +19,7 @@
 #include "soh/SohGui/UIWidgets.hpp"
 #include "soh/SohGui/SohGui.hpp"
 #include "soh/SaveManager.h"
+#include "soh/Enhancements/randomizer/SongNotes.h"
 
 extern "C" {
 #include <soh_assets.h>
@@ -2159,6 +2160,8 @@ void DrawEquipmentTab() {
         bool anyAbilityShuffle =
             randomizer.GetRandoSettingValue(RSK_SHUFFLE_SWIM) || randomizer.GetRandoSettingValue(RSK_SHUFFLE_GRAB) ||
             randomizer.GetRandoSettingValue(RSK_SHUFFLE_CLIMB) || randomizer.GetRandoSettingValue(RSK_SHUFFLE_CRAWL) ||
+            randomizer.GetRandoSettingValue(RSK_SHUFFLE_Z_TARGET) ||
+            randomizer.GetRandoSettingValue(RSK_SHUFFLE_ROLL) ||
             randomizer.GetRandoSettingValue(RSK_SHUFFLE_OPEN_CHEST) ||
             randomizer.GetRandoSettingValue(RSK_SHUFFLE_SPEAK) ||
             randomizer.GetRandoSettingValue(RSK_SHUFFLE_OCARINA_BUTTONS) ||
@@ -2229,6 +2232,10 @@ void DrawEquipmentTab() {
                     add(RG_CLIMB, RAND_INF_CAN_CLIMB);
                 if (randomizer.GetRandoSettingValue(RSK_SHUFFLE_CRAWL))
                     add(RG_CRAWL, RAND_INF_CAN_CRAWL);
+                if (randomizer.GetRandoSettingValue(RSK_SHUFFLE_Z_TARGET))
+                    add(RG_FAIRY_ESSENCE, RAND_INF_CAN_Z_TARGET);
+                if (randomizer.GetRandoSettingValue(RSK_SHUFFLE_ROLL))
+                    add(RG_AGILITY_EMBLEM, RAND_INF_CAN_ROLL);
                 if (randomizer.GetRandoSettingValue(RSK_SHUFFLE_OPEN_CHEST)) {
                     add(RG_OPEN_CHEST, RAND_INF_CAN_OPEN_CHEST);
                     if (randomizer.GetRandoSettingValue(RSK_SHUFFLE_OPEN_CHEST) == RO_OPEN_CHEST_PROGRESSIVE) {
@@ -2245,6 +2252,11 @@ void DrawEquipmentTab() {
                     for (int i = 0; i <= (RG_OCARINA_C_RIGHT_BUTTON - RG_OCARINA_A_BUTTON); i++) {
                         add(static_cast<RandomizerGet>(RG_OCARINA_A_BUTTON + i),
                             static_cast<RandomizerInf>(RAND_INF_HAS_OCARINA_A + i));
+                    }
+                    if (randomizer.GetRandoSettingValue(RSK_OCARINA_NOTES_PER_SONG)) {
+                        for (const Rando::SongNote& songNote : Rando::SongNotes) {
+                            add(songNote.note, songNote.noteFlag);
+                        }
                     }
                 }
                 if (randomizer.GetRandoSettingValue(RSK_SHUFFLE_SCARECROWS_SONG))

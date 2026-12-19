@@ -24,6 +24,7 @@
 #include "soh/Enhancements/randomizer/RCToRandInf.h"
 #include "dungeon.h"
 #include "logic.h"
+#include "SongNotes.h"
 #include "soh/SohGui/UIWidgets.hpp"
 #include "soh/Enhancements/randomizer/trial.h"
 
@@ -1151,7 +1152,9 @@ extern "C" u16 Randomizer_Item_Give(PlayState* play, GetItemEntry giEntry) {
     // if it's an item that just sets a randomizerInf, set it
     if (Rando::StaticData::RandoGetToRandInf.find(item) != Rando::StaticData::RandoGetToRandInf.end()) {
         Flags_SetRandomizerInf((RandomizerInf)Rando::StaticData::RandoGetToRandInf.find(item)->second);
-        if (item == RG_SKELETON_KEY) {
+        if (const Rando::SongNote* songNote = Rando::GetSongNote(item)) {
+            Flags_SetRandomizerInf(songNote->buttonFlag);
+        } else if (item == RG_SKELETON_KEY) {
             // This isn't technically necessary, because keys will no longer be consumed,
             // but for the player's sanity we display that they _have_ keys.
             for (Rando::DungeonInfo* dungeon : Rando::Context::GetInstance()->GetDungeons()->GetDungeonList()) {

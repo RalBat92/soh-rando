@@ -21,6 +21,7 @@
 #include "soh/Enhancements/randomizer/randomizer.h"
 #include "soh/Enhancements/randomizer/randomizer_check_tracker.h"
 #include "soh/Enhancements/randomizer/RCToRandInf.h"
+#include "soh/Enhancements/randomizer/SongNotes.h"
 
 extern "C" {
 #include "macros.h"
@@ -1054,6 +1055,27 @@ void RandomizerOnVanillaBehaviorHandler(GIVanillaBehavior id, bool* should, va_l
         case VB_CRAWL:
             *should = *should && Flags_GetRandomizerInf(RAND_INF_CAN_CRAWL);
             break;
+        case VB_PLAYER_ROLL: {
+            Player* player = va_arg(args, Player*);
+            if (RAND_GET_OPTION(RSK_SHUFFLE_ROLL) && !Flags_GetRandomizerInf(RAND_INF_CAN_ROLL) &&
+                player == GET_PLAYER(gPlayState)) {
+                *should = false;
+            }
+            break;
+        }
+        case VB_PLAYER_Z_TARGET: {
+            Player* player = va_arg(args, Player*);
+            if (RAND_GET_OPTION(RSK_SHUFFLE_Z_TARGET) && !Flags_GetRandomizerInf(RAND_INF_CAN_Z_TARGET) &&
+                player == GET_PLAYER(gPlayState)) {
+                *should = false;
+            }
+            break;
+        }
+        case VB_HAVE_OCARINA_SONG: {
+            int questItem = va_arg(args, int);
+            *should = *should && Randomizer_HasNotesForSong(questItem);
+            break;
+        }
         case VB_BARINADE_PLAY_REMATCH_INTRO:
             *should =
                 *should && (!RAND_GET_OPTION(RSK_SHUFFLE_BOSS_SOULS) || Flags_GetRandomizerInf(RAND_INF_BARINADE_SOUL));

@@ -73,6 +73,9 @@ class Logic {
     bool CanUseSword();
     bool CanJumpslashExceptHammer();
     bool CanJumpslash();
+    bool NotesPerSong();
+    bool HasSongNotes(RandomizerGet song);
+    EnemyDistance JumpAttackDistance(EnemyDistance distance);
     bool CanClearStalagmite();
     bool CanHitSwitch(EnemyDistance distance = ED_CLOSE, bool inWater = false);
     bool CanDamage();

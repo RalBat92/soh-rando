@@ -4,6 +4,7 @@
 #include "soh/Enhancements/randomizer/randomizer.h"
 #include "dungeon.h"
 #include "logic.h"
+#include "SongNotes.h"
 
 extern "C" {
 #include "soh_assets.h"
@@ -1008,7 +1009,12 @@ extern "C" void Randomizer_DrawOcarinaButton(PlayState* play, GetItemEntry* getI
         cRightButtonColor = CVarGetColor24(CVAR_COSMETIC("HUD.CRightButton.Value"), cRightButtonColor);
     }
 
-    s16 slot = getItemEntry->drawItemId - RG_OCARINA_A_BUTTON;
+    RandomizerGet buttonGet = static_cast<RandomizerGet>(getItemEntry->drawItemId);
+    const Rando::SongNote* songNote = Rando::GetSongNote(buttonGet);
+    if (songNote != nullptr) {
+        buttonGet = songNote->button;
+    }
+    s16 slot = buttonGet - RG_OCARINA_A_BUTTON;
 
     Gfx* dLists[] = {
         (Gfx*)gOcarinaAButtonDL,     (Gfx*)gOcarinaCUpButtonDL,    (Gfx*)gOcarinaCDownButtonDL,
@@ -1018,6 +1024,7 @@ extern "C" void Randomizer_DrawOcarinaButton(PlayState* play, GetItemEntry* getI
     Color_RGB8 colors[] = {
         aButtonColor, cUpButtonColor, cDownButtonColor, cLeftButtonColor, cRightButtonColor,
     };
+    Color_RGB8 color = songNote != nullptr ? Color_RGB8{ 255, 200, 40 } : colors[slot];
 
     OPEN_DISPS(play->state.gfxCtx);
 
@@ -1026,7 +1033,7 @@ extern "C" void Randomizer_DrawOcarinaButton(PlayState* play, GetItemEntry* getI
     gSPMatrix(POLY_XLU_DISP++, Matrix_NewMtx(play->state.gfxCtx, (char*)__FILE__, __LINE__),
               G_MTX_MODELVIEW | G_MTX_LOAD);
 
-    gDPSetGrayscaleColor(POLY_XLU_DISP++, colors[slot].r, colors[slot].g, colors[slot].b, 255);
+    gDPSetGrayscaleColor(POLY_XLU_DISP++, color.r, color.g, color.b, 255);
     gSPGrayscale(POLY_XLU_DISP++, true);
 
     gSPDisplayList(POLY_XLU_DISP++, dLists[slot]);

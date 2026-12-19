@@ -3766,7 +3766,7 @@ s32 func_80836AB8(Player* this, s32 arg1) {
  */
 void Player_UpdateZTargeting(Player* this, PlayState* play) {
     s32 ignoreLeash = false;
-    s32 zButtonHeld = CHECK_BTN_ALL(sControlInput->cur.button, BTN_Z);
+    s32 zButtonHeld = GameInteractor_Should(VB_PLAYER_Z_TARGET, CHECK_BTN_ALL(sControlInput->cur.button, BTN_Z), this);
     Actor* nextLockOnActor;
     s32 pad;
     s32 usingHoldTargeting;
@@ -3818,7 +3818,7 @@ void Player_UpdateZTargeting(Player* this, PlayState* play) {
             if (!(this->stateFlags1 & PLAYER_STATE1_BOOMERANG_THROWN) &&
                 ((this->heldItemAction != PLAYER_IA_FISHING_POLE) || (this->unk_860 == 0)) &&
                 GameInteractor_Should(VB_TOGGLE_Z_TARGET_SWITCH_DIRECTION,
-                                      CHECK_BTN_ALL(sControlInput->press.button, BTN_Z))) {
+                                      zButtonHeld && CHECK_BTN_ALL(sControlInput->press.button, BTN_Z))) {
 
                 if (this->actor.category == ACTORCAT_PLAYER) {
                     // The next lock-on actor defaults to the actor Navi is hovering over.
@@ -6309,7 +6309,8 @@ void Player_SetupRoll(Player* this, PlayState* play) {
 }
 
 s32 Player_TryRoll(Player* this, PlayState* play) {
-    if ((this->controlStickDirections[this->controlStickDataIndex] == 0) && (sFloorType != 7)) {
+    if ((this->controlStickDirections[this->controlStickDataIndex] == 0) && (sFloorType != 7) &&
+        GameInteractor_Should(VB_PLAYER_ROLL, true, this)) {
         Player_SetupRoll(this, play);
 
         return true;
@@ -6348,14 +6349,18 @@ s32 Player_ActionHandler_10(Player* this, PlayState* play) {
                 if (this->actor.category != ACTORCAT_PLAYER) {
                     if (controlStickDirection <= PLAYER_STICK_DIR_NONE) {
                         func_808389E8(this, &gPlayerAnim_link_normal_jump, REG(69) / 100.0f, play);
-                    } else {
+                    } else if (GameInteractor_Should(VB_PLAYER_ROLL, true, this)) {
                         Player_SetupRoll(this, play);
+                    } else {
+                        return 0;
                     }
                 } else {
                     if ((Player_GetMeleeWeaponHeld(this) != 0) && Player_CanUpdateItems(this)) {
                         func_8083BA90(play, this, PLAYER_MWA_JUMPSLASH_START, 5.0f, 5.0f);
-                    } else {
+                    } else if (GameInteractor_Should(VB_PLAYER_ROLL, true, this)) {
                         Player_SetupRoll(this, play);
+                    } else {
+                        return 0;
                     }
                 }
 

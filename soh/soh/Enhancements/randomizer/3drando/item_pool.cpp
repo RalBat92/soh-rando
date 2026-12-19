@@ -7,6 +7,7 @@
 #include "../SeedContext.h"
 #include "../rng.h"
 #include "soh/Enhancements/randomizer/Traps.h"
+#include "../SongNotes.h"
 
 std::vector<RandomizerGet> itemPool = {};
 std::vector<RandomizerGet> lesserPool = {};
@@ -407,7 +408,11 @@ void GenerateItemPool() {
         }
     }
 
-    if (ctx->GetOption(RSK_SHUFFLE_OCARINA_BUTTONS)) {
+    if (ctx->GetOption(RSK_SHUFFLE_OCARINA_BUTTONS) && ctx->GetOption(RSK_OCARINA_NOTES_PER_SONG)) {
+        for (const Rando::SongNote& songNote : Rando::SongNotes) {
+            AddItemToPool(songNote.note, 2, 1, 1, 1);
+        }
+    } else if (ctx->GetOption(RSK_SHUFFLE_OCARINA_BUTTONS)) {
         AddItemToPool(RG_OCARINA_A_BUTTON, 2, 1, 1, 1);
         AddItemToPool(RG_OCARINA_C_UP_BUTTON, 2, 1, 1, 1);
         AddItemToPool(RG_OCARINA_C_DOWN_BUTTON, 2, 1, 1, 1);
@@ -448,6 +453,12 @@ void GenerateItemPool() {
     }
     if (ctx->GetOption(RSK_SHUFFLE_CRAWL)) {
         AddItemToPool(RG_CRAWL, 2, 1, 1, 1);
+    }
+    if (ctx->GetOption(RSK_SHUFFLE_Z_TARGET)) {
+        AddItemToPool(RG_FAIRY_ESSENCE, 2, 1, 1, 1);
+    }
+    if (ctx->GetOption(RSK_SHUFFLE_ROLL)) {
+        AddItemToPool(RG_AGILITY_EMBLEM, 2, 1, 1, 1);
     }
     if (ctx->GetOption(RSK_SHUFFLE_OPEN_CHEST).Is(RO_OPEN_CHEST_PROGRESSIVE)) {
         AddItemToPool(RG_OPEN_CHEST, 3, 2, 2, 2);

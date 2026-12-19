@@ -157,6 +157,8 @@ std::map<uint32_t, ItemMapEntry> customItemsMapping = {
     { RG_OPEN_CHEST, { RG_OPEN_CHEST, "RG_OPEN_CHEST", "RG_OPEN_CHEST_Faded", gOpenChestsTex } },
     { RG_CRAWL, { RG_CRAWL, "RG_CRAWL", "RG_CRAWL_Faded", gCrawlTex } },
     { RG_CLIMB, { RG_CLIMB, "RG_CLIMB", "RG_CLIMB_Faded", gClimbTex } },
+    { RG_FAIRY_ESSENCE, { RG_FAIRY_ESSENCE, "RG_FAIRY_ESSENCE", "RG_FAIRY_ESSENCE_Faded", gFairyEssenceTex } },
+    { RG_AGILITY_EMBLEM, { RG_AGILITY_EMBLEM, "RG_AGILITY_EMBLEM", "RG_AGILITY_EMBLEM_Faded", gAgilityEmblemTex } },
     {
         RG_POWER_BRACELET,
         { RG_POWER_BRACELET, "RG_POWER_BRACELET", "RG_POWER_BRACELET_Faded", gGrabTex },
