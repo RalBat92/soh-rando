@@ -169,6 +169,27 @@ static const char* GetSheathOnlyDLForPlayer(Player* player, PlayState* play) {
     return nullptr;
 }
 
+// Adult Link without a sword carries no sheath: only the shield stays on his back.
+static bool DrawSwordlessAdultBack(PlayState* play, Gfx** dList, s32 shield, bool shieldOnBack) {
+    if (gSaveContext.linkAge != LINK_AGE_ADULT || CUR_EQUIP_VALUE(EQUIP_TYPE_SWORD) != EQUIP_VALUE_SWORD_NONE) {
+        return false;
+    }
+    Gfx* resolvedShield = shieldOnBack ? LoadCustomGfx(GetShieldOnBackDL(shield)) : nullptr;
+    if (resolvedShield) {
+        Gfx* buf = (Gfx*)Graph_Alloc(play->state.gfxCtx, 2 * sizeof(Gfx));
+        gSPDisplayList(&buf[0], resolvedShield);
+        gSPEndDisplayList(&buf[1]);
+        *dList = buf;
+    } else if (shieldOnBack && shield == PLAYER_SHIELD_HYLIAN) {
+        *dList = LoadGfxByName(gLinkAdultHylianShieldAndSheathNearDL);
+    } else if (shieldOnBack && shield == PLAYER_SHIELD_MIRROR) {
+        *dList = LoadGfxByName(gLinkAdultMirrorShieldAndSheathNearDL);
+    } else {
+        *dList = nullptr;
+    }
+    return true;
+}
+
 static u8 PauseGetLimbType(s32 limbIndex) {
     const u8 swordEquip = CUR_EQUIP_VALUE(EQUIP_TYPE_SWORD);
     const u8 shieldEquip = CUR_EQUIP_VALUE(EQUIP_TYPE_SHIELD);
@@ -482,6 +503,11 @@ static void RegisterCustomEquipment() {
                 const bool emptySheath =
                     (sheathType == PLAYER_MODELTYPE_SHEATH_17 || sheathType == PLAYER_MODELTYPE_SHEATH_19);
 
+                if (player == GET_PLAYER(play) &&
+                    DrawSwordlessAdultBack(play, dList, player->currentShield, hasShield)) {
+                    break;
+                }
+
                 const char* swordPath = hasSword      ? GetSwordInSheathDLForPlayer(player, play)
                                         : emptySheath ? GetSheathOnlyDLForPlayer(player, play)
                                                       : nullptr;
@@ -593,6 +619,10 @@ static void RegisterCustomEquipment() {
                     (sheathType == PLAYER_MODELTYPE_SHEATH_18 || sheathType == PLAYER_MODELTYPE_SHEATH_19);
                 const bool emptySheath =
                     (sheathType == PLAYER_MODELTYPE_SHEATH_17 || sheathType == PLAYER_MODELTYPE_SHEATH_19);
+
+                if (DrawSwordlessAdultBack(play, dList, CUR_EQUIP_VALUE(EQUIP_TYPE_SHIELD), hasShield)) {
+                    break;
+                }
 
                 const char* swordPath = hasSword      ? GetSwordInSheathDL(play)
                                         : emptySheath ? GetSheathOnlyDL(play)
