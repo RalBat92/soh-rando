@@ -93,6 +93,9 @@ static void NaviPolilla_Draw(Actor* thisx, PlayState* play) {
     EnElf* elf = (EnElf*)thisx;
     Player* player = GET_PLAYER(play);
 
+    // The light's own glow sprite toggles on and off as the moth body covers its center in the depth buffer.
+    elf->lightInfoGlow.params.point.drawGlow = false;
+
     if ((elf->unk_2A8 == 8) || (elf->fairyFlags & 8)) {
         return;
     }
