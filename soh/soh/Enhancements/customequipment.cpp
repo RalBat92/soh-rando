@@ -171,6 +171,9 @@ static const char* GetSheathOnlyDLForPlayer(Player* player, PlayState* play) {
 
 // Adult Link without a sword carries no sheath: only the shield stays on his back.
 static bool DrawSwordlessAdultBack(PlayState* play, Gfx** dList, s32 shield, bool shieldOnBack) {
+    if (!CVarGetInteger(CVAR_ENHANCEMENT("HideSheathWithoutSword"), 0)) {
+        return false;
+    }
     if (gSaveContext.linkAge != LINK_AGE_ADULT || CUR_EQUIP_VALUE(EQUIP_TYPE_SWORD) != EQUIP_VALUE_SWORD_NONE) {
         return false;
     }
