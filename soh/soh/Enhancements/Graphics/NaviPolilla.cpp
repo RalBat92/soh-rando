@@ -110,16 +110,13 @@ static void NaviPolilla_Draw(Actor* thisx, PlayState* play) {
     Gfx_SetupDL_27Xlu(play->state.gfxCtx);
     gSPSegment(POLY_XLU_DISP++, 0x08, (uintptr_t)dListHead);
     gDPPipeSync(dListHead++);
+    // The halo uses the depth buffer so it stays behind the moth instead of covering it.
     gDPSetPrimColor(dListHead++, 0, 0x01, (u8)elf->innerColor.r, (u8)elf->innerColor.g, (u8)elf->innerColor.b,
-                    (u8)(elf->innerColor.a * alphaScale));
-    if (elf->fairyFlags & 4) {
-        gDPSetRenderMode(dListHead++, G_RM_PASS, G_RM_CLD_SURF2);
-    } else {
-        gDPSetRenderMode(dListHead++, G_RM_PASS, G_RM_ZB_CLD_SURF2);
-    }
+                    (u8)(elf->innerColor.a * alphaScale * 0.6f));
+    gDPSetRenderMode(dListHead++, G_RM_PASS, G_RM_ZB_CLD_SURF2);
     gSPEndDisplayList(dListHead++);
     gDPSetEnvColor(POLY_XLU_DISP++, (u8)elf->outerColor.r, (u8)elf->outerColor.g, (u8)elf->outerColor.b,
-                   (u8)(envAlpha * alphaScale));
+                   (u8)(envAlpha * alphaScale * 0.6f));
     POLY_XLU_DISP = SkelAnime_DrawSkeleton2(play, &elf->skelAnime, NaviPolilla_OverrideLimbDraw, NULL, elf,
                                             POLY_XLU_DISP);
 
