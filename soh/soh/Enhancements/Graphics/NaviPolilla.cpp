@@ -21,7 +21,7 @@ static const char sNaviWingUpperDL[] = "__OTR__objects/ral_navi/ala_sup";
 static const char sNaviWingLowerDL[] = "__OTR__objects/ral_navi/ala_inf";
 
 static s32 NaviPolilla_OverrideLimbDraw(PlayState* play, s32 limbIndex, Gfx** dList, Vec3f* pos, Vec3s* rot,
-                                        void* thisx, Gfx** gfx) {
+                                        void* thisx) {
     static Vec3f zeroVec = { 0.0f, 0.0f, 0.0f };
     EnElf* elf = (EnElf*)thisx;
 
@@ -108,7 +108,7 @@ static void NaviPolilla_Draw(Actor* thisx, PlayState* play) {
     OPEN_DISPS(play->state.gfxCtx);
 
     Gfx_SetupDL_27Xlu(play->state.gfxCtx);
-    gSPSegment(POLY_XLU_DISP++, 0x08, dListHead);
+    gSPSegment(POLY_XLU_DISP++, 0x08, (uintptr_t)dListHead);
     gDPPipeSync(dListHead++);
     gDPSetPrimColor(dListHead++, 0, 0x01, (u8)elf->innerColor.r, (u8)elf->innerColor.g, (u8)elf->innerColor.b,
                     (u8)(elf->innerColor.a * alphaScale));
