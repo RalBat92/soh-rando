@@ -120,8 +120,8 @@ static void NaviPolilla_Draw(Actor* thisx, PlayState* play) {
     gSPEndDisplayList(dListHead++);
     gDPSetEnvColor(POLY_XLU_DISP++, (u8)elf->outerColor.r, (u8)elf->outerColor.g, (u8)elf->outerColor.b,
                    (u8)(envAlpha * alphaScale * 0.6f));
-    POLY_XLU_DISP = SkelAnime_DrawSkeleton2(play, &elf->skelAnime, NaviPolilla_OverrideLimbDraw, NULL, elf,
-                                            POLY_XLU_DISP);
+    POLY_XLU_DISP =
+        SkelAnime_DrawSkeleton2(play, &elf->skelAnime, NaviPolilla_OverrideLimbDraw, NULL, elf, POLY_XLU_DISP);
 
     CLOSE_DISPS(play->state.gfxCtx);
 
