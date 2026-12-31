@@ -32,6 +32,7 @@ std::mutex sNameMutex;
 std::string sSummoner;
 
 s32 sFrame = 0;
+bool sArrived = false;
 s16 sCamId = CAM_ID_NONE;
 s16 sQuakeIdx = -1;
 Vec3f sOrigin;
@@ -238,7 +239,7 @@ void Warp(PlayState* play, s16 entrance, u8 transition) {
 }
 
 void SetCamera(PlayState* play, Vec3f at, Vec3f eye) {
-    if (sCamId != CAM_ID_NONE) {
+    if (sCamId != CAM_ID_NONE && Play_GetCamera(play, sCamId) != nullptr) {
         Play_CameraSetAtEye(play, sCamId, &at, &eye);
     }
 }
@@ -349,6 +350,7 @@ void UpdateCinematic(PlayState* play) {
             sQuakeIdx = -1;
         }
         sState = DoomState::ToHouse;
+        sArrived = false;
         Warp(play, ENTR_LINKS_HOUSE_CHILD_SPAWN, TRANS_TYPE_FADE_BLACK);
     }
 }
@@ -457,11 +459,12 @@ void OnFrame() {
             if (GameIsFree(play) && !IsBossScene(play->sceneNum)) {
                 PlaySfx(NA_SE_SY_WHITE_OUT_T);
                 sState = DoomState::ToField;
+                sArrived = false;
                 Warp(play, ENTR_HYRULE_FIELD_PAST_BRIDGE_SPAWN, TRANS_TYPE_FADE_WHITE);
             }
             break;
         case DoomState::ToField:
-            if (play->sceneNum == SCENE_HYRULE_FIELD && play->transitionTrigger == TRANS_TRIGGER_OFF &&
+            if (sArrived && play->sceneNum == SCENE_HYRULE_FIELD && play->transitionTrigger == TRANS_TRIGGER_OFF &&
                 play->csCtx.state == CS_STATE_IDLE && GET_PLAYER(play) != nullptr) {
                 sState = DoomState::Cinematic;
                 BeginCinematic(play);
@@ -476,7 +479,7 @@ void OnFrame() {
             UpdateCinematic(play);
             break;
         case DoomState::ToHouse:
-            if (play->sceneNum == SCENE_LINKS_HOUSE && play->transitionTrigger == TRANS_TRIGGER_OFF) {
+            if (sArrived && play->sceneNum == SCENE_LINKS_HOUSE && play->transitionTrigger == TRANS_TRIGGER_OFF) {
                 sCamId = CAM_ID_NONE;
                 sFrame = 0;
                 RestoreHud();
@@ -501,8 +504,26 @@ void OnFrame() {
     }
 }
 
+// A scene load starts a new play state: the cinematic's camera and quake are gone with the old one.
+void DoomOnSceneInit(int16_t sceneNum) {
+    switch (sState.load()) {
+        case DoomState::ToField:
+        case DoomState::ToHouse:
+            sArrived = true;
+            break;
+        case DoomState::Cinematic:
+            sCamId = CAM_ID_NONE;
+            sQuakeIdx = -1;
+            Abort(gPlayState);
+            break;
+        default:
+            break;
+    }
+}
+
 void RegisterDoom() {
     COND_HOOK(OnGameFrameUpdate, true, OnFrame);
+    COND_HOOK(OnSceneInit, true, DoomOnSceneInit);
     COND_HOOK(OnPlayDrawEnd, true, DrawCinematic);
 }
 
