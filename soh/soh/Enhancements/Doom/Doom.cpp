@@ -353,7 +353,10 @@ void UpdateCinematic(PlayState* play) {
     }
 }
 
-void DrawCinematic() {
+} // namespace
+
+// Outside the anonymous namespace: OPEN_DISPS declares the interpolation calls at block scope.
+static void DrawCinematic() {
     PlayState* play = gPlayState;
     if (play == nullptr || sState != DoomState::Cinematic) {
         return;
@@ -413,6 +416,8 @@ void DrawCinematic() {
     }
     CLOSE_DISPS(play->state.gfxCtx);
 }
+
+namespace {
 
 void RestoreHud() {
     Letterbox_SetSizeTarget(0);
