@@ -31,12 +31,15 @@ int16_t OTRGetRectDimensionFromLeftEdge(float v);
 int16_t OTRGetRectDimensionFromRightEdge(float v);
 }
 
-// DOOM: the end of Hyrule. A ~1:40 cinematic in Hyrule Field: a black particle rises in front of Link, opens a black
-// hole over the castle, and the hole swallows the field, its actors and Link. See the plan "DOOM, El fin de Hyrule".
+// DOOM: the end of Hyrule. A ~2 minute cinematic in Hyrule Field: a black particle rises in front of Link, opens a
+// black hole over the castle, and the hole swallows the field, its actors and Link. See the plan "DOOM, El fin de
+// Hyrule".
 
 namespace {
 
-enum class DoomState { Idle, Pending, ToField, Cinematic, ToHouse, WakeUp };
+// Tour: after Link is swallowed, the cinematic visits the Market, Kakariko and Hyrule Castle (TourWarp loads each one,
+// Tour films it), then ReturnWarp brings it back to the field for the aerial shot and the end.
+enum class DoomState { Idle, Pending, ToField, Cinematic, TourWarp, Tour, ReturnWarp, ToHouse, WakeUp };
 
 // Accretion disc tilt; Raul liked both mock-ups, so the cinematic uses both. Style B (the disc seen 30 degrees from
 // above, wide open) in the close shots of the birth, the suction and Link's fall; style A (the disc turned 30 degrees
@@ -64,6 +67,40 @@ constexpr s32 kFinal = 1680;  // the hole fills the screen
 constexpr s32 kVoid = 1800;   // black screen
 constexpr s32 kTextIn = 1810; // final text
 constexpr s32 kEnd = 1960;    // erase (or wake up, in the test version)
+// The tour happens at kFar, between Link disappearing and the aerial shot; the field timeline waits for it.
+
+// Other places of Hyrule swallowed by the same hole, one short shot each, between Link vanishing and the aerial shot.
+struct TourStop {
+    s16 entrance;
+    const char* name;
+    f32 holeForward; // where the hole hangs, from the spawn point along the way Link faces
+    f32 holeUp;
+    f32 scaleFrom; // hole size during the shot (1 = 100 units of radius)
+    f32 scaleTo;
+    f32 lookForward; // what the camera frames, besides the hole
+    f32 lookUp;
+    f32 blockForwardMin; // where pieces of houses, walls and roofs break off
+    f32 blockForwardMax;
+    f32 blockSide;
+    f32 blockUpMin;
+    f32 blockUpMax;
+    f32 blockSizeMin;
+    f32 blockSizeMax;
+};
+
+// The game picks the night, or adult ruins, version of each place by itself.
+constexpr TourStop kTourStops[] = {
+    { ENTR_MARKET_SOUTH_EXIT, "Market", 2200.0f, 1500.0f, 8.0f, 10.0f, 900.0f, 250.0f, 300.0f, 1500.0f, 700.0f, 40.0f,
+      480.0f, 50.0f, 150.0f },
+    { ENTR_KAKARIKO_VILLAGE_FRONT_GATE, "Kakariko", 2600.0f, 1700.0f, 8.5f, 11.0f, 1100.0f, 300.0f, 400.0f, 2000.0f,
+      1100.0f, 40.0f, 620.0f, 60.0f, 170.0f },
+    { ENTR_CASTLE_GROUNDS_SOUTH_EXIT, "Hyrule Castle", 4200.0f, 2600.0f, 11.0f, 14.0f, 2500.0f, 700.0f, 1800.0f,
+      3800.0f, 1200.0f, 150.0f, 1300.0f, 120.0f, 330.0f },
+};
+constexpr s32 kTourCount = (s32)(sizeof(kTourStops) / sizeof(kTourStops[0]));
+constexpr s32 kTourShot = 120;         // frames filmed in each place (6 s)
+constexpr s32 kTourBase = kSuck + 100; // timeline frame used for the hole's look and timers during the tour
+constexpr s32 kTourArrivalWait = 100;  // frames to wait for an arrival cutscene before skipping that place
 
 constexpr s32 kSegs = 96;
 constexpr s32 kMaxParticles = 420;
@@ -143,6 +180,11 @@ std::string sNameText;
 std::string sFinalText;
 std::string sFinalName;
 s32 sCsAction = -1;
+s32 sTourIndex = 0;
+s32 sTourFrame = 0;
+s32 sTourWait = 0;
+bool sTourDone = false;
+f32 sHoleScaleOverride = -1.0f; // the tour sets the hole's size directly
 
 std::vector<Vtx> sNebulaVtx;
 std::vector<Vtx> sGlowVtx;
@@ -569,6 +611,9 @@ void DrawMesh(Gfx*& dl, PlayState* play, std::vector<Vtx>& vtx, Vec3f pos, f32 s
 
 // Size of the hole (1 = 100 game units of radius) along the timeline.
 f32 HoleScale(s32 f) {
+    if (sHoleScaleOverride > 0.0f) {
+        return sHoleScaleOverride;
+    }
     if (f < kBirth) {
         return 0.0f;
     }
@@ -1138,7 +1183,8 @@ f32 ChunkShrink(const Chunk& c) {
 
 // ---------------------------------------------------------------- the cinematic
 
-void BeginCinematic(PlayState* play) {
+// Puts the cinematic's origin, hole and crack in the field. Runs at the start, and again when the tour comes back.
+void PlaceInField(PlayState* play) {
     Player* player = GET_PLAYER(play);
     sYawStart = player->actor.shape.rot.y;
     // Link arrives in front of the Castle Town wall, facing the field. The wall hid the hole and Link in the low shots,
@@ -1168,18 +1214,14 @@ void BeginCinematic(PlayState* play) {
     sHolePos = Around(3200.0f, 0.0f, 2100.0f);
     sCrackPos = Around(42.0f, 4.0f, 0.0f);
     sOrbPos = Add(sCrackPos, V(0.0f, 2.0f, 0.0f));
-    sEyeH = LINK_IS_ADULT ? 50.0f : 34.0f;
-    sLinkBaseScale = player->actor.scale.x;
-    sLinkScale = sLinkBaseScale;
-    sLinkHeld = false;
-    sLinkTurned = false;
-    sLinkRotX = 0;
-    sLinkRotZ = 0;
-    sCsAction = -1;
     sFlyers.clear();
     ClearParticles();
     ClearChunks();
+}
 
+// Freezes Link and the game, and gives the picture to the cinematic's own camera, in the scene that is loaded now.
+void TakeControl(PlayState* play) {
+    sCsAction = -1;
     SetLinkCsAction(play, PLAYER_CSACTION_1);
     sCamId = Play_CreateSubCamera(play);
     Play_ChangeCameraStatus(play, CAM_ID_MAIN, CAM_STAT_WAIT);
@@ -1188,6 +1230,22 @@ void BeginCinematic(PlayState* play) {
     Interface_ChangeHudVisibilityMode(HUD_VISIBILITY_NOTHING);
     SEQCMD_STOP_SEQUENCE(SEQ_PLAYER_BGM_MAIN, 1);
     SEQCMD_STOP_SEQUENCE(SEQ_PLAYER_BGM_SUB, 1);
+}
+
+void BeginCinematic(PlayState* play) {
+    Player* player = GET_PLAYER(play);
+    PlaceInField(play);
+    sEyeH = LINK_IS_ADULT ? 50.0f : 34.0f;
+    sLinkBaseScale = player->actor.scale.x;
+    sLinkScale = sLinkBaseScale;
+    sLinkHeld = false;
+    sLinkTurned = false;
+    sLinkRotX = 0;
+    sLinkRotZ = 0;
+    sTourIndex = 0;
+    sTourDone = false;
+    sHoleScaleOverride = -1.0f;
+    TakeControl(play);
 
     std::lock_guard<std::mutex> lock(sStartMutex);
     std::string name = Sanitize(sSummoner);
@@ -1367,12 +1425,8 @@ void UpdateSound(PlayState* play, s32 f) {
     }
 }
 
-void UpdateWorld(PlayState* play, s32 f) {
-    // The sky goes dark and purple; later the land fades into the cosmic fog.
-    f32 dark = Progress(f, kBirth, kSuck);
-    f32 dissolve = Progress(f, kFar, kFinal);
-    // While Link resists and is dragged, the hole's golden light falls on him so he can be seen.
-    f32 golden = Progress(f, kResist - 30, kResist + 10) * (1.0f - Progress(f, kGone, kFar));
+// Darkness of the dead sky, fade of the land into the cosmic fog, and the hole's golden light.
+void ApplyEnv(PlayState* play, f32 dark, f32 dissolve, f32 golden) {
     static const f32 kGold[3] = { 1.0f, 0.65f, 0.15f };
     for (s32 i = 0; i < 3; i++) {
         play->envCtx.adjAmbientColor[i] = (s16)(-130.0f * dark - 60.0f * dissolve + 120.0f * golden * kGold[i]);
@@ -1386,6 +1440,15 @@ void UpdateWorld(PlayState* play, s32 f) {
     play->envCtx.screenFillColor[1] = 0;
     play->envCtx.screenFillColor[2] = 60;
     play->envCtx.screenFillColor[3] = (u8)((80.0f * dark + 40.0f * dissolve) * (1.0f - 0.6f * golden));
+}
+
+void UpdateWorld(PlayState* play, s32 f) {
+    // The sky goes dark and purple; later the land fades into the cosmic fog.
+    f32 dark = Progress(f, kBirth, kSuck);
+    f32 dissolve = Progress(f, kFar, kFinal);
+    // While Link resists and is dragged, the hole's golden light falls on him so he can be seen.
+    f32 golden = Progress(f, kResist - 30, kResist + 10) * (1.0f - Progress(f, kGone, kFar));
+    ApplyEnv(play, dark, dissolve, golden);
 
     // Debris and actors.
     // Hyrule breaks into pieces: the ground cracks, pieces of earth tear loose and fly into the hole, leaving black
@@ -1441,10 +1504,145 @@ void UpdateCinematic(PlayState* play) {
     sFrame++;
 }
 
+// ---------------------------------------------------------------- the tour: Market, Kakariko, Hyrule Castle
+
+// Breaks a piece off a house, wall or roof in front of the camera; it rests on whatever is below, roofs included.
+void SpawnBuildingBlock(PlayState* play, s32 f, const TourStop& st) {
+    for (Chunk& c : sChunks) {
+        if (c.alive) {
+            continue;
+        }
+        f32 fwd = Rand(st.blockForwardMin, st.blockForwardMax);
+        f32 side = Rand(-st.blockSide, st.blockSide);
+        f32 x = sOrigin.x + sToHole.x * fwd + sRight.x * side;
+        f32 z = sOrigin.z + sToHole.z * fwd + sRight.z * side;
+        f32 y;
+        if (!FloorAt(play, x, z, sOrigin.y + 3000.0f, &y)) {
+            y = sOrigin.y;
+        }
+        c.start = V(x, y + Rand(st.blockUpMin, st.blockUpMax), z);
+        c.pos = c.start;
+        f32 size = Rand(st.blockSizeMin, st.blockSizeMax);
+        c.size = V(size * Rand(0.8f, 1.4f), size * Rand(0.5f, 0.9f), size * Rand(0.6f, 1.0f));
+        c.rot = { 0, (s16)Rand(-32000.0f, 32000.0f), 0 };
+        c.spin = { (s16)Rand(-0x500, 0x500), (s16)Rand(-0x300, 0x300), (s16)Rand(-0x500, 0x500) };
+        c.startFrame = f;
+        c.duration = 90 + (s32)Rand(-15.0f, 25.0f);
+        c.lift = Rand(200.0f, 700.0f);
+        c.stone = true;
+        c.alive = true;
+        return;
+    }
+}
+
+// Starts the load of the next place of the tour, or of the field once all of them were seen.
+void WarpToNextStop(PlayState* play) {
+    // The camera stays as it is under the white fade; the scene change takes it away.
+    StopQuake();
+    sArrived = false;
+    sTourWait = 0;
+    if (sTourIndex < kTourCount) {
+        SPDLOG_INFO("[DOOM] tour: going to {}", kTourStops[sTourIndex].name);
+        sState = DoomState::TourWarp;
+        Warp(play, kTourStops[sTourIndex].entrance, TRANS_TYPE_FADE_WHITE_FAST);
+    } else {
+        SPDLOG_INFO("[DOOM] tour finished, back to Hyrule Field");
+        sState = DoomState::ReturnWarp;
+        Warp(play, ENTR_HYRULE_FIELD_PAST_BRIDGE_SPAWN, TRANS_TYPE_FADE_WHITE_FAST);
+    }
+}
+
+// The place has loaded: the hole hangs over it, Link (already swallowed) stays hidden at the spawn point, behind the
+// camera.
+void StartTourStop(PlayState* play) {
+    Player* player = GET_PLAYER(play);
+    const TourStop& st = kTourStops[sTourIndex];
+    s16 yaw = player->actor.shape.rot.y;
+    sToHole = V(Math_SinS(yaw), 0.0f, Math_CosS(yaw));
+    sRight = V(sToHole.z, 0.0f, -sToHole.x);
+    sOrigin = player->actor.world.pos;
+    sSpawnPos = sOrigin;
+    sHolePos = Around(st.holeForward, 0.0f, st.holeUp);
+    sFlyers.clear();
+    ClearParticles();
+    ClearChunks();
+    TakeControl(play);
+    sLinkHeld = true;
+    sLinkTurned = false;
+    sLinkPos = sOrigin;
+    sLinkScale = 0.0001f;
+    sLinkRotX = 0;
+    sLinkRotZ = 0;
+    sTourFrame = 0;
+    sFrame = kTourBase;
+    sHoleScaleOverride = st.scaleFrom;
+    sState = DoomState::Tour;
+    StartQuake(play, 6, kTourShot + 10);
+    PlaySfx(NA_SE_EV_EARTHQUAKE_LAST);
+    // Already full of debris when the white fades out.
+    for (s32 i = 0; i < 30; i++) {
+        SpawnParticles(8, sOrigin, 200.0f, 1600.0f, 1.2f);
+    }
+}
+
+void UpdateTour(PlayState* play) {
+    const TourStop& st = kTourStops[sTourIndex];
+    s32 tf = sTourFrame;
+    f32 t = Linear(tf, 0, kTourShot);
+    s32 f = kTourBase + tf;
+    sFrame = f;
+    sHoleScaleOverride = Lerp(st.scaleFrom, st.scaleTo, t);
+    // Wide shot over the place from just in front of Link's spawn, pushing in and tilting up toward the hole.
+    Vec3f eye = Around(Lerp(80.0f, 260.0f, t), Lerp(60.0f, -60.0f, t), Lerp(220.0f, 320.0f, t));
+    Vec3f at = LerpV(Around(st.lookForward, 0.0f, st.lookUp), sHolePos, Lerp(0.25f, 0.5f, t));
+    SetCamera(play, at, eye, 72.0f);
+    ApplyEnv(play, 1.0f, 0.25f * t, 0.0f);
+    // People, animals and loose things fly first; the ground tears and the buildings come apart piece by piece.
+    SpawnParticles(6, sOrigin, 150.0f, 1600.0f, 1.2f);
+    if (tf % 4 == 0) {
+        GrabActors(play, f, 3, 4000.0f);
+    }
+    if (tf % 5 == 0) {
+        SpawnChunk(play, f, 200.0f, 1500.0f, 50.0f, 160.0f, 100);
+    }
+    if (tf % 2 == 0) {
+        SpawnBuildingBlock(play, f, st);
+    }
+    PlaySfx(NA_SE_EV_EARTHQUAKE);
+    PlaySfx(NA_SE_EV_WIND_TRAP, 0.8f);
+    if (tf == 20 && sTourIndex == kTourCount - 1) {
+        PlaySfx(NA_SE_EN_GANON_LAUGH);
+    }
+    UpdateParticles(f);
+    UpdateFlyers(play, f);
+    UpdateChunks(f);
+    sTourFrame++;
+    if (sTourFrame >= kTourShot) {
+        sTourIndex++;
+        WarpToNextStop(play);
+    }
+}
+
+// Back in the field after the tour: Link is gone, the aerial shot and the end follow.
+void ResumeInField(PlayState* play) {
+    PlaceInField(play);
+    TakeControl(play);
+    sHoleScaleOverride = -1.0f;
+    sLinkHeld = true;
+    sLinkTurned = false;
+    sLinkPos = sHolePos;
+    sLinkScale = 0.0001f;
+    sTourDone = true;
+    sFrame = kFar;
+    sState = DoomState::Cinematic;
+}
+
 // Keeps Link where the cinematic wants him after his own update has run.
 void DoomOnPlayerUpdate() {
     PlayState* play = gPlayState;
-    if (play == nullptr || sState != DoomState::Cinematic) {
+    DoomState state = sState;
+    bool leaving = (state == DoomState::TourWarp || state == DoomState::ReturnWarp) && !sArrived;
+    if (play == nullptr || !(state == DoomState::Cinematic || state == DoomState::Tour || leaving)) {
         return;
     }
     Player* player = GET_PLAYER(play);
@@ -1520,7 +1718,10 @@ void DrawChunks(Gfx*& dl, PlayState* play) {
 // Outside the anonymous namespace: OPEN_DISPS declares the interpolation calls at block scope.
 static void DrawCinematic() {
     PlayState* play = gPlayState;
-    if (play == nullptr || sState != DoomState::Cinematic) {
+    DoomState state = sState;
+    // The hole stays on screen under the white fade while the next place loads.
+    bool leaving = (state == DoomState::TourWarp || state == DoomState::ReturnWarp) && !sArrived;
+    if (play == nullptr || (state != DoomState::Cinematic && state != DoomState::Tour && !leaving)) {
         return;
     }
     BuildStaticMeshes();
@@ -1542,7 +1743,7 @@ static void DrawCinematic() {
         DrawHoleBack(dl, play, f);
     }
     // The crack on the ground: it spreads out from a dark pit, with violet light from inside. It stays open.
-    if (f >= kCrack) {
+    if (f >= kCrack && state == DoomState::Cinematic) {
         f32 spread = Progress(f, kCrack, kCrack + 70);
         size_t quads = 40 + 2 * (size_t)((sCrackVtx.size() / 4 - 40) / 2 * spread);
         Vec3f at = Add(sCrackPos, V(0.0f, 1.5f, 0.0f));
@@ -1636,6 +1837,13 @@ void ResetCinematicState() {
 }
 
 void Abort(PlayState* play) {
+    if (play != nullptr && sLinkHeld && GET_PLAYER(play) != nullptr) {
+        Player* player = GET_PLAYER(play);
+        player->actor.scale = V(sLinkBaseScale, sLinkBaseScale, sLinkBaseScale);
+        player->actor.shape.rot.x = 0;
+        player->actor.shape.rot.z = 0;
+    }
+    sHoleScaleOverride = -1.0f;
     if (play != nullptr && sCamId != CAM_ID_NONE) {
         Play_ClearCamera(play, sCamId);
         Play_ChangeCameraStatus(play, CAM_ID_MAIN, CAM_STAT_ACTIVE);
@@ -1702,6 +1910,12 @@ void OnFrame() {
             }
             break;
         case DoomState::Cinematic:
+            if (sFrame == kFar && !sTourDone) {
+                // Link is gone: the hole swallows the Market, Kakariko and the castle before the aerial shot.
+                sTourIndex = 0;
+                WarpToNextStop(play);
+                break;
+            }
             if (play->sceneNum != SCENE_HYRULE_FIELD) {
                 SPDLOG_WARN("[DOOM] left Hyrule Field mid-cinematic; aborted, nothing erased");
                 sCamId = CAM_ID_NONE;
@@ -1713,6 +1927,29 @@ void OnFrame() {
                 break;
             }
             UpdateCinematic(play);
+            break;
+        case DoomState::TourWarp:
+            // Start while the white is still fading in, so Link is never seen standing there.
+            if (sArrived && GET_PLAYER(play) != nullptr) {
+                if (play->csCtx.state == CS_STATE_IDLE) {
+                    StartTourStop(play);
+                } else if (++sTourWait > kTourArrivalWait) {
+                    // A cutscene of that place won't end: skip it rather than fight its camera.
+                    SPDLOG_WARN("[DOOM] tour: {} is playing a cutscene, skipped", kTourStops[sTourIndex].name);
+                    sTourIndex++;
+                    WarpToNextStop(play);
+                }
+            }
+            break;
+        case DoomState::Tour:
+            UpdateTour(play);
+            break;
+        case DoomState::ReturnWarp:
+            if (sArrived && play->sceneNum == SCENE_HYRULE_FIELD && GET_PLAYER(play) != nullptr) {
+                if (play->csCtx.state == CS_STATE_IDLE || ++sTourWait > kTourArrivalWait) {
+                    ResumeInField(play);
+                }
+            }
             break;
         case DoomState::ToHouse:
             if (sArrived && play->sceneNum == SCENE_LINKS_HOUSE && play->transitionTrigger == TRANS_TRIGGER_OFF) {
@@ -1746,7 +1983,14 @@ void DoomOnSceneInit(int16_t sceneNum) {
         case DoomState::ToHouse:
             sArrived = true;
             break;
+        case DoomState::TourWarp:
+        case DoomState::ReturnWarp:
+            sCamId = CAM_ID_NONE;
+            sQuakeIdx = -1;
+            sArrived = true;
+            break;
         case DoomState::Cinematic:
+        case DoomState::Tour:
             sCamId = CAM_ID_NONE;
             sQuakeIdx = -1;
             Abort(gPlayState);
