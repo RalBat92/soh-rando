@@ -22,11 +22,10 @@ extern PlayState* gPlayState;
 extern SaveContext gSaveContext;
 void FrameInterpolation_RecordOpenChild(const void* a, int b);
 void FrameInterpolation_RecordCloseChild(void);
-}
-
-// Declared in OTRGlobals.h for C only.
+// Declared in OTRGlobals.h for C files only.
 int16_t OTRGetRectDimensionFromLeftEdge(float v);
 int16_t OTRGetRectDimensionFromRightEdge(float v);
+}
 
 // DOOM: the end of Hyrule. A ~1:40 cinematic in Hyrule Field: a black particle rises in front of Link, opens a black
 // hole over the castle, and the hole swallows the field, its actors and Link. See the plan "DOOM, El fin de Hyrule".
