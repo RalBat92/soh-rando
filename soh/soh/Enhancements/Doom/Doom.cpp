@@ -144,7 +144,7 @@ void DrawDisc(Gfx*& dl, PlayState* play, std::vector<Vtx>& vtx, Vec3f pos, f32 s
     gSPMatrix(dl++, MATRIX_NEWMTX(play->state.gfxCtx), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_MODELVIEW);
     gDPSetPrimColor(dl++, 0, 0, 255, 255, 255, alpha);
     for (size_t i = 0; i + 3 < vtx.size(); i += 4) {
-        gSPVertex(dl++, &vtx[i], 4, 0);
+        gSPVertex(dl++, (uintptr_t)&vtx[i], 4, 0);
         gSP2Triangles(dl++, 0, 1, 2, 0, 0, 2, 3, 0);
     }
     FrameInterpolation_RecordCloseChild();
