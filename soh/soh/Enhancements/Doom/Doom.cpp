@@ -1,6 +1,8 @@
 #include "Doom.h"
 
+#include <algorithm>
 #include <array>
+#include <functional>
 #include <atomic>
 #include <cmath>
 #include <mutex>
@@ -63,6 +65,8 @@ constexpr s32 kEnd = 1960;    // erase (or wake up, in the test version)
 
 constexpr s32 kSegs = 96;
 constexpr s32 kMaxParticles = 420;
+constexpr s32 kMaxChunks = 140;
+constexpr s32 kMaxScars = 170;
 
 struct Particle {
     Vec3f pos;
@@ -71,7 +75,28 @@ struct Particle {
     f32 size;
     f32 angle;
     f32 spin;
+    f32 corner[4]; // uneven corners, so debris looks like broken shards and not squares
     s16 life;
+    bool alive;
+};
+
+// A piece of ground torn out of the field: it shakes, breaks loose, flies spinning into the hole and leaves a scar.
+struct Chunk {
+    Vec3f start;
+    Vec3f pos;
+    Vec3f size;
+    Vec3s rot;
+    Vec3s spin;
+    s32 startFrame;
+    s32 duration;
+    f32 lift;
+    bool alive;
+};
+
+struct Scar {
+    Vec3f pos;
+    f32 radius;
+    s16 yaw;
     bool alive;
 };
 
@@ -96,7 +121,7 @@ bool sArrived = false;
 s16 sCamId = CAM_ID_NONE;
 s16 sQuakeIdx = -1;
 Vec3f sOrigin; // Link's position when the cinematic starts
-Vec3f sToHole; // horizontal direction from Link toward the hole (over the castle)
+Vec3f sToHole; // horizontal direction from Link toward the hole (over the open field)
 Vec3f sRight;  // horizontal, perpendicular to sToHole
 Vec3f sHolePos;
 Vec3f sOrbPos;
@@ -113,6 +138,7 @@ f32 sLinkScale = 0.01f;
 f32 sLinkBaseScale = 0.01f;
 std::string sNameText;
 std::string sFinalText;
+std::string sFinalName;
 s32 sCsAction = -1;
 
 std::vector<Vtx> sNebulaVtx;
@@ -122,11 +148,19 @@ std::vector<Vtx> sHorizonVtx;
 std::vector<Vtx> sDiscFarVtx;
 std::vector<Vtx> sDiscNearVtx;
 std::vector<Vtx> sOrbVtx;
-std::vector<Vtx> sCrackVtx;
+std::vector<Vtx> sCrackVtx;     // dark cracks, ordered from the center out so they can grow
+std::vector<Vtx> sCrackGlowVtx; // violet light from inside the crack
+std::vector<Vtx> sChunkVtx;
+std::vector<Vtx> sScarVtx;
 std::vector<Vtx> sFlashVtx;
 std::vector<Vtx> sParticleVtx;
 std::array<Particle, kMaxParticles> sParticles;
 std::vector<Flyer> sFlyers;
+std::array<Chunk, kMaxChunks> sChunks;
+std::array<Scar, kMaxScars> sScars;
+// Where the crack opens and the particle comes out: in front of Link and a little to his side, so it never hides
+// his face.
+Vec3f sCrackPos;
 
 // ---------------------------------------------------------------- math helpers
 
@@ -268,12 +302,22 @@ void BuildStaticMeshes() {
         seed = seed * 1664525u + 1013904223u;
         return (f32)((seed >> 8) & 0xFFFF) / 65535.0f;
     };
-    for (s32 i = 0; i < 260; i++) {
+    // Stars: small soft dots (bright center that fades out), not squares.
+    for (s32 i = 0; i < 240; i++) {
         f32 r = Lerp(1.7f, 9.5f, rnd());
         f32 a = rnd() * tau;
-        f32 size = Lerp(1.5f, 4.0f, rnd() * rnd());
-        AddQuad(sNebulaVtx, cosf(a) * r * 100.0f, sinf(a) * r * 100.0f, size,
-                Rgba(255.0f, 245.0f, 255.0f, Lerp(110.0f, 255.0f, rnd())));
+        f32 size = Lerp(0.6f, 1.6f, rnd() * rnd());
+        f32 bright = Lerp(140.0f, 255.0f, rnd());
+        f32 cx = cosf(a) * r * 100.0f, cy = sinf(a) * r * 100.0f;
+        for (s32 j = 0; j < 6; j++) {
+            f32 a0 = tau * j / 6.0f, a1 = tau * (j + 1) / 6.0f;
+            Color_RGBA8 core = Rgba(255.0f, 248.0f, 255.0f, bright);
+            Color_RGBA8 edge = Rgba(200.0f, 170.0f, 255.0f, 0.0f);
+            sNebulaVtx.push_back(MakeVtx(cx, cy, 0, core));
+            sNebulaVtx.push_back(MakeVtx(cx + cosf(a0) * size, cy + sinf(a0) * size, 0, edge));
+            sNebulaVtx.push_back(MakeVtx(cx + cosf(a1) * size, cy + sinf(a1) * size, 0, edge));
+            sNebulaVtx.push_back(MakeVtx(cx, cy, 0, core));
+        }
     }
 
     // 5. Glow: golden halo around everything.
@@ -328,22 +372,101 @@ void BuildStaticMeshes() {
         return Rgba(Lerp(140.0f, 60.0f, t), Lerp(40.0f, 0.0f, t), Lerp(240.0f, 120.0f, t), 235.0f * (1.0f - t));
     });
 
-    // The crack: a violet glow on the ground with jagged spokes.
-    AddRing(sCrackVtx, 0.0f, 1.0f, 3, 0.0f, tau, 32, 1.0f,
-            [](f32 r, f32 a) { return Rgba(170.0f, 70.0f, 255.0f, 200.0f * (1.0f - r) * (1.0f - r)); });
-    for (s32 i = 0; i < 9; i++) {
-        f32 a = tau * i / 9.0f + 0.4f * rnd();
-        f32 len = Lerp(1.4f, 2.6f, rnd()) * 100.0f;
-        f32 w = 7.0f;
-        f32 cx = cosf(a), cy = sinf(a);
-        f32 nx = -cy * w, ny = cx * w;
-        Color_RGBA8 inner = Rgba(220.0f, 150.0f, 255.0f, 255.0f);
-        Color_RGBA8 outer = Rgba(120.0f, 20.0f, 220.0f, 0.0f);
-        sCrackVtx.push_back(MakeVtx(nx, ny, 0, inner));
-        sCrackVtx.push_back(MakeVtx(cx * len + nx * 0.2f, cy * len + ny * 0.2f, 0, outer));
-        sCrackVtx.push_back(MakeVtx(cx * len - nx * 0.2f, cy * len - ny * 0.2f, 0, outer));
-        sCrackVtx.push_back(MakeVtx(-nx, -ny, 0, inner));
+    // The crack: a dark pit in the ground with jagged cracks that branch out, and violet light from inside.
+    AddRing(sCrackGlowVtx, 0.0f, 1.0f, 3, 0.0f, tau, 32, 1.0f,
+            [](f32 r, f32 a) { return Rgba(150.0f, 60.0f, 240.0f, 170.0f * (1.0f - r) * (1.0f - r)); });
+    {
+        struct Seg {
+            f32 x0, y0, x1, y1, w0, w1, d;
+        };
+        std::vector<Seg> segs;
+        // Walks a jagged line outward from (x, y), getting thinner, and sometimes splits off a smaller branch.
+        std::function<void(f32, f32, f32, f32, f32, f32, s32)> grow = [&](f32 x, f32 y, f32 a, f32 w, f32 d, f32 len,
+                                                                          s32 depth) {
+            s32 steps = 4 + (s32)(rnd() * 4.0f);
+            f32 step = len / steps;
+            for (s32 i = 0; i < steps && w > 0.6f; i++) {
+                a += (rnd() - 0.5f) * 0.9f;
+                f32 nx = x + cosf(a) * step, ny = y + sinf(a) * step;
+                f32 nw = w * Lerp(0.72f, 0.88f, rnd());
+                segs.push_back({ x, y, nx, ny, w, nw, d });
+                if (depth < 2 && rnd() < 0.35f) {
+                    grow(nx, ny, a + (rnd() < 0.5f ? -1.0f : 1.0f) * Lerp(0.5f, 1.1f, rnd()), nw * 0.7f, d + step,
+                         len * 0.45f, depth + 1);
+                }
+                x = nx;
+                y = ny;
+                w = nw;
+                d += step;
+            }
+        };
+        for (s32 i = 0; i < 8; i++) {
+            f32 a = tau * i / 8.0f + 0.5f * rnd();
+            grow(cosf(a) * 30.0f, sinf(a) * 30.0f, a, Lerp(9.0f, 14.0f, rnd()), 0.0f, Lerp(150.0f, 260.0f, rnd()), 0);
+        }
+        std::sort(segs.begin(), segs.end(), [](const Seg& p, const Seg& q) { return p.d < q.d; });
+        // The pit: black center with a dark grey rim.
+        AddRing(sCrackVtx, 0.0f, 0.24f, 1, 0.0f, tau, 20, 1.0f,
+                [](f32 r, f32 a) { return Rgba(4.0f, 2.0f, 8.0f, 255.0f); });
+        AddRing(sCrackVtx, 0.24f, 0.36f, 1, 0.0f, tau, 20, 1.0f, [](f32 r, f32 a) {
+            f32 t = Clamp01((r - 0.24f) / 0.12f);
+            return Rgba(Lerp(20.0f, 70.0f, t), Lerp(14.0f, 60.0f, t), Lerp(28.0f, 66.0f, t), 255.0f * (1.0f - t));
+        });
+        for (const Seg& sg : segs) {
+            f32 dx = sg.x1 - sg.x0, dy = sg.y1 - sg.y0;
+            f32 l = sqrtf(dx * dx + dy * dy) + 0.001f;
+            f32 px = -dy / l, py = dx / l;
+            Color_RGBA8 c = Rgba(10.0f, 6.0f, 16.0f, 250.0f);
+            sCrackVtx.push_back(MakeVtx(sg.x0 + px * sg.w0 * 0.5f, sg.y0 + py * sg.w0 * 0.5f, 0, c));
+            sCrackVtx.push_back(MakeVtx(sg.x1 + px * sg.w1 * 0.5f, sg.y1 + py * sg.w1 * 0.5f, 0, c));
+            sCrackVtx.push_back(MakeVtx(sg.x1 - px * sg.w1 * 0.5f, sg.y1 - py * sg.w1 * 0.5f, 0, c));
+            sCrackVtx.push_back(MakeVtx(sg.x0 - px * sg.w0 * 0.5f, sg.y0 - py * sg.w0 * 0.5f, 0, c));
+        }
     }
+
+    // A piece of torn ground: grass on top, earth below, narrowing into rock (origin at the top face, 1 = 100).
+    {
+        const f32 top = 50.0f, mid = 40.0f, bottom = 26.0f;
+        const f32 yTop = 0.0f, yMid = -15.0f, yBottom = -60.0f;
+        Color_RGBA8 grass = Rgba(66.0f, 118.0f, 42.0f, 255.0f);
+        Color_RGBA8 grassDark = Rgba(48.0f, 88.0f, 32.0f, 255.0f);
+        Color_RGBA8 earth = Rgba(104.0f, 70.0f, 40.0f, 255.0f);
+        Color_RGBA8 rock = Rgba(58.0f, 50.0f, 48.0f, 255.0f);
+        auto quad = [](f32 x0, f32 y0, f32 z0, f32 x1, f32 y1, f32 z1, f32 x2, f32 y2, f32 z2, f32 x3, f32 y3, f32 z3,
+                       Color_RGBA8 c0, Color_RGBA8 c1, Color_RGBA8 c2, Color_RGBA8 c3) {
+            sChunkVtx.push_back(MakeVtx(x0, y0, z0, c0));
+            sChunkVtx.push_back(MakeVtx(x1, y1, z1, c1));
+            sChunkVtx.push_back(MakeVtx(x2, y2, z2, c2));
+            sChunkVtx.push_back(MakeVtx(x3, y3, z3, c3));
+        };
+        quad(-top, yTop, -top, top, yTop, -top, top, yTop, top, -top, yTop, top, grass, grassDark, grass, grassDark);
+        const f32 sx[4] = { -1, 1, 1, -1 };
+        const f32 sz[4] = { -1, -1, 1, 1 };
+        for (s32 i = 0; i < 4; i++) {
+            s32 j = (i + 1) % 4;
+            f32 shade = 0.7f + 0.1f * i;
+            Color_RGBA8 e = Rgba(earth.r * shade, earth.g * shade, earth.b * shade, 255.0f);
+            Color_RGBA8 r = Rgba(rock.r * shade, rock.g * shade, rock.b * shade, 255.0f);
+            Color_RGBA8 g = Rgba(grassDark.r * shade, grassDark.g * shade, grassDark.b * shade, 255.0f);
+            quad(sx[i] * top, yTop, sz[i] * top, sx[j] * top, yTop, sz[j] * top, sx[j] * mid, yMid, sz[j] * mid,
+                 sx[i] * mid, yMid, sz[i] * mid, g, g, e, e);
+            quad(sx[i] * mid, yMid, sz[i] * mid, sx[j] * mid, yMid, sz[j] * mid, sx[j] * bottom, yBottom,
+                 sz[j] * bottom, sx[i] * bottom, yBottom, sz[i] * bottom, e, e, r, r);
+        }
+        quad(-bottom, yBottom, -bottom, bottom, yBottom, -bottom, bottom, yBottom, bottom, -bottom, yBottom, bottom,
+             rock, rock, rock, rock);
+    }
+
+    // The scar a piece leaves in the ground: an uneven black hole with a faint violet edge.
+    AddRing(sScarVtx, 0.0f, 1.0f, 3, 0.0f, tau, 24, 1.0f, [](f32 r, f32 a) {
+        f32 edge = 0.75f + 0.25f * Noise(0.3f, a * 0.7f);
+        f32 t = Clamp01(r / edge);
+        if (t < 0.7f) {
+            return Rgba(3.0f, 1.0f, 8.0f, 245.0f);
+        }
+        f32 k = (t - 0.7f) / 0.3f;
+        return Rgba(Lerp(40.0f, 110.0f, k), Lerp(10.0f, 40.0f, k), Lerp(70.0f, 190.0f, k), Lerp(235.0f, 0.0f, k));
+    });
 
     // The flash at the birth of the hole.
     AddRing(sFlashVtx, 0.0f, 1.0f, 4, 0.0f, tau, 48, 1.0f, [](f32 r, f32 a) {
@@ -380,7 +503,7 @@ f32 sDiscIncline = 0.0f; // radians, set each frame by DrawHole
 f32 DiscStyleA(s32 f);
 
 void DrawMesh(Gfx*& dl, PlayState* play, std::vector<Vtx>& vtx, Vec3f pos, f32 scale, f32 roll, Orient orient, u8 alpha,
-              s32 id) {
+              s32 id, size_t maxQuads = SIZE_MAX) {
     if (scale <= 0.0f || alpha == 0 || vtx.empty()) {
         return;
     }
@@ -399,7 +522,7 @@ void DrawMesh(Gfx*& dl, PlayState* play, std::vector<Vtx>& vtx, Vec3f pos, f32 s
     Matrix_Scale(scale, scale, scale, MTXMODE_APPLY);
     gSPMatrix(dl++, MATRIX_NEWMTX(play->state.gfxCtx), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_MODELVIEW);
     gDPSetPrimColor(dl++, 0, 0, 255, 255, 255, alpha);
-    for (size_t i = 0; i + 3 < vtx.size(); i += 4) {
+    for (size_t i = 0; i + 3 < vtx.size() && i / 4 < maxQuads; i += 4) {
         gSPVertex(dl++, (uintptr_t)&vtx[i], 4, 0);
         gSP2Triangles(dl++, 0, 1, 2, 0, 0, 2, 3, 0);
     }
@@ -430,7 +553,8 @@ f32 GlowPulse(s32 f) {
     return 1.0f + strength * sinf((f32)f * 0.45f) * sinf((f32)f * 0.17f);
 }
 
-void DrawHole(Gfx*& dl, PlayState* play, s32 f) {
+// Back layers: nebula, glow and the half of the disc behind the hole.
+void DrawHoleBack(Gfx*& dl, PlayState* play, s32 f) {
     f32 scale = HoleScale(f);
     if (scale <= 0.0f) {
         return;
@@ -448,6 +572,20 @@ void DrawHole(Gfx*& dl, PlayState* play, s32 f) {
     DrawMesh(dl, play, sGlowVtx, sHolePos, scale * pulse, 0.0f, Orient::Billboard, ToU8(230.0f * pulse), 11);
     BuildDisc(t * (2.0f * (f32)M_PI / 80.0f));
     DrawMesh(dl, play, sDiscFarVtx, sHolePos, scale, roll, Orient::Disc, 255, 12);
+}
+
+// Front layers: ring of light, the black horizon (it covers any debris that reaches the center) and the front half
+// of the disc.
+void DrawHoleFront(Gfx*& dl, PlayState* play, s32 f) {
+    f32 scale = HoleScale(f);
+    if (scale <= 0.0f) {
+        return;
+    }
+    f32 a = DiscStyleA(f);
+    const f32 deg = (f32)M_PI / 180.0f;
+    const f32 roll = Lerp(kStyleBRollDeg, kStyleARollDeg, a) * deg;
+    sDiscIncline = Lerp(kStyleBInclineDeg, kStyleAInclineDeg, a) * deg;
+    f32 pulse = GlowPulse(f);
     DrawMesh(dl, play, sLensVtx, sHolePos, scale, roll, Orient::Billboard, ToU8(220.0f + 35.0f * (pulse - 1.0f)), 13);
     DrawMesh(dl, play, sHorizonVtx, sHolePos, scale, 0.0f, Orient::Billboard, 255, 14);
     DrawMesh(dl, play, sDiscNearVtx, sHolePos, scale, roll, Orient::Disc, 255, 15);
@@ -462,17 +600,17 @@ void DrawParticles(Gfx*& dl, PlayState* play) {
         if (!p.alive) {
             continue;
         }
-        f32 c = cosf(p.angle) * p.size, s = sinf(p.angle) * p.size;
-        Vec3f ax = Add(Mul(right, c), Mul(up, s));
-        Vec3f ay = Add(Mul(right, -s), Mul(up, c));
         Vec3f rel = V(p.pos.x - sOrigin.x, p.pos.y - sOrigin.y, p.pos.z - sOrigin.z);
         if (fabsf(rel.x) > 30000.0f || fabsf(rel.y) > 30000.0f || fabsf(rel.z) > 30000.0f) {
             continue;
         }
-        Vec3f corners[4] = { Add(rel, Add(Mul(ax, -1.0f), Mul(ay, -1.0f))), Add(rel, Add(ax, Mul(ay, -1.0f))),
-                             Add(rel, Add(ax, ay)), Add(rel, Add(Mul(ax, -1.0f), ay)) };
-        for (Vec3f& corner : corners) {
-            sParticleVtx.push_back(MakeVtx(corner.x, corner.y, corner.z, p.color));
+        Color_RGBA8 lit = p.color;
+        Color_RGBA8 shade = Rgba(p.color.r * 0.55f, p.color.g * 0.55f, p.color.b * 0.55f, p.color.a);
+        for (s32 k = 0; k < 4; k++) {
+            f32 a = p.angle + (f32)k * ((f32)M_PI / 2.0f);
+            f32 r = p.size * p.corner[k];
+            Vec3f corner = Add(rel, Add(Mul(right, cosf(a) * r), Mul(up, sinf(a) * r)));
+            sParticleVtx.push_back(MakeVtx(corner.x, corner.y, corner.z, k < 2 ? lit : shade));
         }
     }
     if (sParticleVtx.empty()) {
@@ -689,6 +827,12 @@ void SpawnParticles(s32 count, Vec3f center, f32 rMin, f32 rMax, f32 sizeScale) 
         }
         p.angle = Rand(0.0f, 6.28f);
         p.spin = Rand(-0.3f, 0.3f);
+        for (s32 k = 0; k < 4; k++) {
+            p.corner[k] = Rand(0.45f, 1.3f);
+        }
+        if (Rand_ZeroOne() < 0.4f) {
+            p.corner[(s32)Rand(0.0f, 3.99f)] = 0.05f; // a triangle shard
+        }
         p.life = 420;
         p.alive = true;
         count--;
@@ -703,7 +847,7 @@ void UpdateParticles(s32 f) {
         }
         Vec3f d = V(sHolePos.x - p.pos.x, sHolePos.y - p.pos.y, sHolePos.z - p.pos.z);
         f32 dist = Length(d);
-        if (dist < holeRadius * 0.9f || --p.life <= 0) {
+        if (dist < holeRadius * 1.3f || --p.life <= 0) {
             p.alive = false;
             continue;
         }
@@ -716,8 +860,8 @@ void UpdateParticles(s32 f) {
         p.pos = Add(p.pos, p.vel);
         p.angle += p.spin;
         // Shrink as they fall into the light.
-        if (dist < holeRadius * 2.0f) {
-            p.size *= 0.97f;
+        if (dist < holeRadius * 2.5f) {
+            p.size *= 0.95f;
         }
     }
 }
@@ -807,18 +951,127 @@ void UpdateFlyers(PlayState* play, s32 f) {
     }
 }
 
+// Ground height under (x, z), or false where there is no floor.
+bool FloorAt(PlayState* play, f32 x, f32 z, f32 probeY, f32* outY) {
+    CollisionPoly* poly = nullptr;
+    Vec3f probe = V(x, probeY, z);
+    f32 y = BgCheck_EntityRaycastFloor1(&play->colCtx, &poly, &probe);
+    if (poly == nullptr || y <= BGCHECK_Y_MIN + 1.0f) {
+        return false;
+    }
+    *outY = y;
+    return true;
+}
+
+void ClearChunks() {
+    for (Chunk& c : sChunks) {
+        c.alive = false;
+    }
+    for (Scar& sc : sScars) {
+        sc.alive = false;
+    }
+}
+
+void AddScar(Vec3f pos, f32 radius) {
+    for (Scar& sc : sScars) {
+        if (!sc.alive) {
+            sc.pos = pos;
+            sc.radius = radius;
+            sc.yaw = (s16)Rand(-32000.0f, 32000.0f);
+            sc.alive = true;
+            return;
+        }
+    }
+}
+
+// Tears a piece of ground out of the field somewhere between rMin and rMax from Link.
+void SpawnChunk(PlayState* play, s32 f, f32 rMin, f32 rMax, f32 sizeMin, f32 sizeMax, s32 duration) {
+    for (Chunk& c : sChunks) {
+        if (c.alive) {
+            continue;
+        }
+        f32 a = Rand(0.0f, 2.0f * (f32)M_PI);
+        f32 r = Rand(rMin, rMax);
+        f32 x = sOrigin.x + cosf(a) * r, z = sOrigin.z + sinf(a) * r;
+        f32 y;
+        if (!FloorAt(play, x, z, sOrigin.y + 3000.0f, &y)) {
+            return;
+        }
+        f32 size = Rand(sizeMin, sizeMax);
+        c.start = V(x, y, z);
+        c.pos = c.start;
+        c.size = V(size * Rand(0.8f, 1.3f), size * Rand(0.6f, 1.0f), size * Rand(0.8f, 1.3f));
+        c.rot = { 0, (s16)Rand(-32000.0f, 32000.0f), 0 };
+        c.spin = { (s16)Rand(-0x500, 0x500), (s16)Rand(-0x300, 0x300), (s16)Rand(-0x500, 0x500) };
+        c.startFrame = f;
+        c.duration = duration + (s32)Rand(-20.0f, 30.0f);
+        c.lift = Rand(500.0f, 1400.0f);
+        c.alive = true;
+        AddScar(V(x, y + 2.0f, z), size * 0.75f);
+        return;
+    }
+}
+
+constexpr s32 kChunkShake = 18; // frames a piece shakes before it breaks loose
+
+void UpdateChunks(s32 f) {
+    f32 holeRadius = HoleScale(f) * 100.0f;
+    for (Chunk& c : sChunks) {
+        if (!c.alive) {
+            continue;
+        }
+        s32 age = f - c.startFrame;
+        if (age < kChunkShake) {
+            // It cracks and shakes in place, rising a little out of the ground.
+            f32 k = (f32)age / kChunkShake;
+            c.pos = V(c.start.x + Rand(-3.0f, 3.0f), c.start.y + c.size.y * 0.25f * k, c.start.z + Rand(-3.0f, 3.0f));
+            continue;
+        }
+        f32 t = Linear(age - kChunkShake, 0, c.duration);
+        Vec3f lift = Add(LerpV(c.start, sHolePos, 0.3f), V(0.0f, c.lift, 0.0f));
+        c.pos = Bezier(Add(c.start, V(0.0f, c.size.y * 0.25f, 0.0f)), lift, sHolePos, t * t);
+        c.rot.x += c.spin.x;
+        c.rot.y += c.spin.y;
+        c.rot.z += c.spin.z;
+        Vec3f d = V(sHolePos.x - c.pos.x, sHolePos.y - c.pos.y, sHolePos.z - c.pos.z);
+        if (t >= 1.0f || Length(d) < holeRadius * 1.2f) {
+            c.alive = false;
+        }
+    }
+}
+
+// Size multiplier of a piece as it nears the hole.
+f32 ChunkShrink(const Chunk& c) {
+    f32 holeRadius = HoleScale(sFrame) * 100.0f;
+    Vec3f d = V(sHolePos.x - c.pos.x, sHolePos.y - c.pos.y, sHolePos.z - c.pos.z);
+    f32 dist = Length(d);
+    return Clamp01((dist - holeRadius * 1.2f) / (holeRadius * 1.5f + 1.0f));
+}
+
 // ---------------------------------------------------------------- the cinematic
 
 void BeginCinematic(PlayState* play) {
     Player* player = GET_PLAYER(play);
-    sOrigin = player->actor.world.pos;
     sYawStart = player->actor.shape.rot.y;
-    // Link arrives facing away from the castle; the hole opens over the castle, behind him.
+    // Link arrives in front of the Castle Town wall, facing the field. The wall hid the hole and Link in the low shots,
+    // so he is moved out into the open field and the hole opens over the field, in front of him.
     Vec3f forward = V(Math_SinS(sYawStart), 0.0f, Math_CosS(sYawStart));
-    sToHole = V(-forward.x, 0.0f, -forward.z);
+    sToHole = forward;
     sRight = V(sToHole.z, 0.0f, -sToHole.x);
-    sHolePos = Around(3000.0f, 0.0f, 1700.0f);
-    sOrbPos = Around(70.0f, 0.0f, 2.0f);
+    sOrigin = player->actor.world.pos;
+    for (f32 step = 700.0f; step >= 300.0f; step -= 200.0f) {
+        f32 x = sOrigin.x + forward.x * step, z = sOrigin.z + forward.z * step, y;
+        if (FloorAt(play, x, z, sOrigin.y + 400.0f, &y)) {
+            sOrigin = V(x, y, z);
+            player->actor.world.pos = sOrigin;
+            player->actor.prevPos = sOrigin;
+            player->actor.home.pos = sOrigin;
+            break;
+        }
+    }
+    sHolePos = Around(3200.0f, 0.0f, 2100.0f);
+    sCrackPos = Around(45.0f, 24.0f, 0.0f);
+    sOrbPos = Add(sCrackPos, V(0.0f, 2.0f, 0.0f));
     sEyeH = LINK_IS_ADULT ? 50.0f : 34.0f;
     sLinkBaseScale = player->actor.scale.x;
     sLinkScale = sLinkBaseScale;
@@ -829,6 +1082,7 @@ void BeginCinematic(PlayState* play) {
     sCsAction = -1;
     sFlyers.clear();
     ClearParticles();
+    ClearChunks();
 
     SetLinkCsAction(play, PLAYER_CSACTION_1);
     sCamId = Play_CreateSubCamera(play);
@@ -839,12 +1093,12 @@ void BeginCinematic(PlayState* play) {
     SEQCMD_STOP_SEQUENCE(SEQ_PLAYER_BGM_MAIN, 1);
     SEQCMD_STOP_SEQUENCE(SEQ_PLAYER_BGM_SUB, 1);
 
-    std::string saveName = SaveFileName();
-    sFinalText =
-        saveName.empty() ? "La partida ha dejado de existir." : "La partida de " + saveName + " ha dejado de existir.";
     std::lock_guard<std::mutex> lock(sStartMutex);
     std::string name = Sanitize(sSummoner);
     sNameText = name.empty() ? "" : "invocado por " + name;
+    // The final text names whoever caused it all: the viewer who sent the gift, or "Test" from the menu button.
+    sFinalName = name;
+    sFinalText = name.empty() ? "Tu partida ha dejado de existir." : "ha hecho que tu partida deje de existir.";
     sOnEnd = sPendingEnd;
     sFrame = 0;
 }
@@ -852,15 +1106,15 @@ void BeginCinematic(PlayState* play) {
 // Camera for each shot of the script.
 void UpdateCamera(PlayState* play, s32 f) {
     Vec3f linkHead = Add(sLinkPos, V(0.0f, sEyeH, 0.0f));
-    if (f < kWarn) { // 2. calm: wide shot, Link alone with the castle behind him, slow push in
+    if (f < kWarn) { // 2. calm: wide shot from the field, Link alone with the castle behind him, slow push in
         f32 t = Progress(f, 0, kWarn);
-        SetCamera(play, Around(0.0f, 0.0f, sEyeH), Around(Lerp(-620.0f, -430.0f, t), 120.0f, Lerp(190.0f, 130.0f, t)),
+        SetCamera(play, Around(0.0f, 0.0f, sEyeH), Around(Lerp(620.0f, 430.0f, t), 120.0f, Lerp(190.0f, 130.0f, t)),
                   55.0f);
     } else if (f < kCrack) { // 3. the warning: medium shot from the side
         f32 t = Progress(f, kWarn, kCrack);
         SetCamera(play, Around(0.0f, 0.0f, sEyeH - 10.0f), Around(Lerp(-80.0f, -40.0f, t), 190.0f, 55.0f), 50.0f);
     } else if (f < kSlow) { // 4. the crack: at ground level beyond the crack, Link in the background
-        SetCamera(play, Add(sOrbPos, V(0.0f, 14.0f, 0.0f)), Around(210.0f, 35.0f, 12.0f), 45.0f);
+        SetCamera(play, Add(sCrackPos, V(0.0f, 10.0f, 0.0f)), Around(230.0f, 60.0f, 14.0f), 45.0f);
     } else if (f < kAscent) { // 5. slow motion: close-up of Link's face, the particle in front of it
         f32 t = Progress(f, kSlow, kAscent);
         SetCamera(play, Around(10.0f, 0.0f, sEyeH + 6.0f), Around(Lerp(120.0f, 100.0f, t), 8.0f, sEyeH + 4.0f), 40.0f);
@@ -883,8 +1137,9 @@ void UpdateCamera(PlayState* play, s32 f) {
         } else {
             SetCamera(play, LerpV(linkHead, sHolePos, 0.5f), Around(-260.0f, -60.0f, 60.0f), 66.0f);
         }
-    } else if (f < kDrag) { // 10. Link resists: low camera in front of him
-        SetCamera(play, linkHead, Add(sLinkPos, Add(Mul(sToHole, 130.0f), V(0.0f, 16.0f, 0.0f))), 52.0f);
+    } else if (f < kDrag) { // 10. Link resists: from his side, with the hole and its golden light in the shot
+        Vec3f eye = Add(sLinkPos, Add(Add(Mul(sRight, 230.0f), Mul(sToHole, -70.0f)), V(0.0f, 40.0f, 0.0f)));
+        SetCamera(play, LerpV(linkHead, sHolePos, 0.12f), eye, 58.0f);
     } else if (f < kFar) { // 11. Link is dragged: follow him from behind until the light swallows him
         f32 t = Linear(f, kDrag, kGone);
         Vec3f behind = Add(sDragStart, Add(Mul(sToHole, -260.0f), V(0.0f, 70.0f, 0.0f)));
@@ -906,9 +1161,9 @@ void UpdateLink(PlayState* play, s32 f) {
         sLinkPos = player->actor.world.pos;
         return;
     }
-    // Link turns around to see what is happening and faces the castle from then on.
+    // Link keeps facing the hole while he looks around.
     sLinkTurned = true;
-    sLinkYaw = (s16)((s32)sYawStart + (s32)(32768.0f * Progress(f, kWarn + 20, kWarn + 70)));
+    sLinkYaw = sYawStart;
     if (f < kResist) {
         sLinkPos = player->actor.world.pos;
         sDragStart = sLinkPos;
@@ -918,7 +1173,7 @@ void UpdateLink(PlayState* play, s32 f) {
     if (f < kDrag) {
         // Pulled toward the hole, he digs his heels in and slides; his feet leave the ground at the end.
         f32 slide = 70.0f * Progress(f, kResist, kDrag);
-        f32 lift = 14.0f * Progress(f, kScream - 10, kDrag);
+        f32 lift = 0.0f;
         f32 shake = 2.5f * sinf((f32)f * 2.1f);
         sLinkPos = Add(Around(slide, shake, lift), V(0.0f, 0.0f, 0.0f));
         sDragStart = sLinkPos;
@@ -981,8 +1236,9 @@ void UpdateSound(PlayState* play, s32 f) {
     if (f == kSuck) {
         StartQuake(play, 8, kGone - kSuck);
     }
-    if (f == kScream && player != nullptr) {
-        Player_PlaySfx(&player->actor, LINK_IS_ADULT ? NA_SE_VO_LI_FALL_L : NA_SE_VO_LI_FALL_L_KID);
+    // The scream starts the very moment Link leaves the ground.
+    if (f == kDrag && player != nullptr) {
+        PlaySfx(LINK_IS_ADULT ? NA_SE_VO_LI_FALL_L : NA_SE_VO_LI_FALL_L_KID);
     }
     if (f == kFar) {
         StartQuake(play, 3, kFinal - kFar);
@@ -1002,9 +1258,12 @@ void UpdateWorld(PlayState* play, s32 f) {
     // The sky goes dark and purple; later the land fades into the cosmic fog.
     f32 dark = Progress(f, kBirth, kSuck);
     f32 dissolve = Progress(f, kFar, kFinal);
+    // While Link resists and is dragged, the hole's golden light falls on him so he can be seen.
+    f32 golden = Progress(f, kResist - 30, kResist + 10) * (1.0f - Progress(f, kGone, kFar));
+    static const f32 kGold[3] = { 1.0f, 0.65f, 0.15f };
     for (s32 i = 0; i < 3; i++) {
-        play->envCtx.adjAmbientColor[i] = (s16)(-130.0f * dark - 60.0f * dissolve);
-        play->envCtx.adjLight1Color[i] = (s16)(-150.0f * dark - 60.0f * dissolve);
+        play->envCtx.adjAmbientColor[i] = (s16)(-130.0f * dark - 60.0f * dissolve + 120.0f * golden * kGold[i]);
+        play->envCtx.adjLight1Color[i] = (s16)(-150.0f * dark - 60.0f * dissolve + 200.0f * golden * kGold[i]);
         f32 fog = (i == 2 ? -70.0f : -150.0f) * dark - 80.0f * dissolve;
         play->envCtx.adjFogColor[i] = (s16)fog;
     }
@@ -1013,22 +1272,31 @@ void UpdateWorld(PlayState* play, s32 f) {
     play->envCtx.screenFillColor[0] = 30;
     play->envCtx.screenFillColor[1] = 0;
     play->envCtx.screenFillColor[2] = 60;
-    play->envCtx.screenFillColor[3] = (u8)(80.0f * dark + 40.0f * dissolve);
+    play->envCtx.screenFillColor[3] = (u8)((80.0f * dark + 40.0f * dissolve) * (1.0f - 0.6f * golden));
 
     // Debris and actors.
+    // Hyrule breaks into pieces: the ground cracks, pieces of earth tear loose and fly into the hole, leaving black
+    // scars; debris and actors go with them.
     if (f >= kSuck && f < kFar) {
         SpawnParticles(f < kResist ? 6 : 3, sOrigin, 150.0f, 1700.0f, 1.0f);
         if ((f - kSuck) % 6 == 0) {
             GrabActors(play, f, 2, 2500.0f);
+        }
+        if ((f - kSuck) % 4 == 0) {
+            SpawnChunk(play, f, 250.0f, 1800.0f, 50.0f, 170.0f, 110);
         }
     } else if (f >= kFar && f < kFinal - 40) {
         SpawnParticles(9, sOrigin, 600.0f, 5000.0f, 3.5f);
         if ((f - kFar) % 4 == 0) {
             GrabActors(play, f, 3, 9000.0f);
         }
+        if ((f - kFar) % 2 == 0) {
+            SpawnChunk(play, f, 700.0f, 6500.0f, 250.0f, 900.0f, 170);
+        }
     }
     UpdateParticles(f);
     UpdateFlyers(play, f);
+    UpdateChunks(f);
 }
 
 void UpdateCinematic(PlayState* play) {
@@ -1039,11 +1307,12 @@ void UpdateCinematic(PlayState* play) {
         UpdateCamera(play, f);
     }
     // The particle: peeks out of the crack, rises slowly in front of Link, then shoots up to the hole.
+    // The particle comes out of the crack beside Link and rises slowly next to his face, then shoots up to the sky.
     if (f >= kSlow && f < kAscent) {
-        sOrbPos = Around(40.0f, 0.0f, Lerp(4.0f, sEyeH + 30.0f, Linear(f, kSlow, kAscent)));
+        sOrbPos = Add(sCrackPos, V(0.0f, Lerp(4.0f, sEyeH + 12.0f, Linear(f, kSlow, kAscent)), 0.0f));
     } else if (f >= kAscent && f < kBirth) {
         f32 t = Linear(f, kAscent, kBirth);
-        sOrbPos = LerpV(Around(40.0f, 0.0f, sEyeH + 30.0f), sHolePos, t * t);
+        sOrbPos = LerpV(Add(sCrackPos, V(0.0f, sEyeH + 12.0f, 0.0f)), sHolePos, t * t);
     }
     UpdateSound(play, f);
     UpdateWorld(play, f);
@@ -1079,6 +1348,55 @@ void DoomOnPlayerUpdate() {
 
 } // namespace
 
+namespace {
+
+// Pieces of ground are solid: drawn opaque with depth, so they hide each other and anything behind them.
+void DrawChunks(Gfx*& dl, PlayState* play) {
+    bool any = false;
+    for (const Chunk& c : sChunks) {
+        any = any || c.alive;
+    }
+    if (any) {
+        gDPPipeSync(dl++);
+        gDPSetRenderMode(dl++, G_RM_ZB_OPA_SURF, G_RM_ZB_OPA_SURF2);
+        gDPSetCombineLERP(dl++, SHADE, 0, PRIMITIVE, 0, 0, 0, 0, SHADE, SHADE, 0, PRIMITIVE, 0, 0, 0, 0, SHADE);
+        gDPSetPrimColor(dl++, 0, 0, 235, 205, 175, 255);
+        for (s32 i = 0; i < kMaxChunks; i++) {
+            const Chunk& c = sChunks[i];
+            if (!c.alive) {
+                continue;
+            }
+            f32 k = ChunkShrink(c) / 100.0f;
+            if (k <= 0.0f) {
+                continue;
+            }
+            ::FrameInterpolation_RecordOpenChild(&sChunks, i);
+            Matrix_Translate(c.pos.x, c.pos.y, c.pos.z, MTXMODE_NEW);
+            Matrix_RotateZYX(c.rot.x, c.rot.y, c.rot.z, MTXMODE_APPLY);
+            Matrix_Scale(c.size.x * k, c.size.y * k, c.size.z * k, MTXMODE_APPLY);
+            gSPMatrix(dl++, MATRIX_NEWMTX(play->state.gfxCtx), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_MODELVIEW);
+            for (size_t v = 0; v + 3 < sChunkVtx.size(); v += 4) {
+                gSPVertex(dl++, (uintptr_t)&sChunkVtx[v], 4, 0);
+                gSP2Triangles(dl++, 0, 1, 2, 0, 0, 2, 3, 0);
+            }
+            ::FrameInterpolation_RecordCloseChild();
+        }
+    }
+    gDPPipeSync(dl++);
+    gDPSetRenderMode(dl++, G_RM_ZB_XLU_SURF, G_RM_ZB_XLU_SURF2);
+    gDPSetCombineLERP(dl++, 0, 0, 0, SHADE, SHADE, 0, PRIMITIVE, 0, 0, 0, 0, SHADE, SHADE, 0, PRIMITIVE, 0);
+    // The black scars left where the pieces were torn out.
+    for (s32 i = 0; i < kMaxScars; i++) {
+        const Scar& sc = sScars[i];
+        if (sc.alive) {
+            DrawMesh(dl, play, sScarVtx, sc.pos, sc.radius / 100.0f, sc.yaw * (f32)M_PI / 32768.0f, Orient::Flat, 255,
+                     1000 + i);
+        }
+    }
+}
+
+} // namespace
+
 // Outside the anonymous namespace: OPEN_DISPS declares the interpolation calls at block scope.
 static void DrawCinematic() {
     PlayState* play = gPlayState;
@@ -1097,19 +1415,24 @@ static void DrawCinematic() {
     gDPSetCombineLERP(dl++, 0, 0, 0, SHADE, SHADE, 0, PRIMITIVE, 0, 0, 0, 0, SHADE, SHADE, 0, PRIMITIVE, 0);
     gSPLoadGeometryMode(dl++, G_ZBUFFER | G_SHADE | G_SHADING_SMOOTH);
 
-    if (f < kFinal + 60) {
-        DrawHole(dl, play, f);
+    // Solid pieces of ground and their scars first, then the hole behind everything, debris, and the hole's front.
+    DrawChunks(dl, play);
+    bool holeOn = f < kFinal + 60;
+    if (holeOn) {
+        DrawHoleBack(dl, play, f);
     }
-    // The crack on the ground.
-    if (f >= kCrack && f < kBirth) {
-        f32 grow = Progress(f, kCrack, kCrack + 50);
-        f32 fade = 1.0f - Progress(f, kAscent + 20, kBirth);
-        DrawMesh(dl, play, sCrackVtx, Around(70.0f, 0.0f, 1.5f), 0.4f * grow * (1.0f + 0.08f * sinf(time * 0.7f)),
-                 time * 0.01f, Orient::Flat, ToU8(255.0f * fade), 0);
+    // The crack on the ground: it spreads out from a dark pit, with violet light from inside. It stays open.
+    if (f >= kCrack) {
+        f32 spread = Progress(f, kCrack, kCrack + 70);
+        size_t quads = 40 + (size_t)((sCrackVtx.size() / 4 - 40) * spread);
+        Vec3f at = Add(sCrackPos, V(0.0f, 1.5f, 0.0f));
+        f32 glow = 0.5f + 0.15f * sinf(time * 0.6f);
+        DrawMesh(dl, play, sCrackGlowVtx, at, glow * Progress(f, kCrack, kCrack + 20), 0.0f, Orient::Flat, 200, 4);
+        DrawMesh(dl, play, sCrackVtx, Add(at, V(0.0f, 0.5f, 0.0f)), 0.42f, 0.3f, Orient::Flat, 255, 0, quads);
     }
-    // The black particle.
+    // The black particle, small, beside Link's face.
     if (f >= kCrack + 40 && f < kBirth) {
-        f32 size = f < kAscent ? 0.12f * Progress(f, kCrack + 40, kSlow) : 0.12f + 0.3f * Linear(f, kAscent, kBirth);
+        f32 size = f < kAscent ? 0.07f * Progress(f, kCrack + 40, kSlow) : 0.07f + 0.3f * Linear(f, kAscent, kBirth);
         DrawMesh(dl, play, sOrbVtx, sOrbPos, size, 0.0f, Orient::Billboard, 255, 1);
     }
     // The flash when the hole is born.
@@ -1125,6 +1448,9 @@ static void DrawCinematic() {
                  ToU8(200.0f * sinf(t * (f32)M_PI)), 3);
     }
     DrawParticles(dl, play);
+    if (holeOn) {
+        DrawHoleFront(dl, play, f);
+    }
     POLY_XLU_DISP = dl;
 
     Gfx* o = OVERLAY_DISP;
@@ -1143,16 +1469,23 @@ static void DrawCinematic() {
     if (show > 0.0f) {
         SetupTextMode(o);
         u8 a = ToU8(255.0f * show);
-        DrawTextShadowed(o, "DOOM", 150.0f, 3.0f, { 190, 90, 255, a });
+        DrawTextShadowed(o, "DOOM", 144.0f, 3.0f, { 190, 90, 255, a });
         if (!sNameText.empty()) {
-            DrawTextShadowed(o, sNameText, 200.0f, 1.0f, { 255, 255, 255, a });
+            DrawTextShadowed(o, sNameText, 193.0f, 1.0f, { 255, 255, 255, a });
         }
     }
     // The final text, read in silence.
     f32 last = Progress(f, kTextIn, kTextIn + 30) * (1.0f - Progress(f, kEnd - 25, kEnd - 5));
     if (last > 0.0f) {
         SetupTextMode(o);
-        DrawTextShadowed(o, sFinalText, 112.0f, 0.85f, { 230, 220, 255, ToU8(255.0f * last) });
+        u8 a = ToU8(255.0f * last);
+        if (sFinalName.empty()) {
+            DrawTextShadowed(o, sFinalText, 112.0f, 0.9f, { 230, 220, 255, a });
+        } else {
+            // The name of whoever caused it, big and purple, and the sentence under it.
+            DrawTextShadowed(o, sFinalName, 88.0f, 1.6f, { 190, 90, 255, a });
+            DrawTextShadowed(o, sFinalText, 128.0f, 0.9f, { 230, 220, 255, a });
+        }
     }
     OVERLAY_DISP = o;
     CLOSE_DISPS(play->state.gfxCtx);
@@ -1172,6 +1505,7 @@ void ResetCinematicState() {
     sLinkTurned = false;
     sFlyers.clear();
     ClearParticles();
+    ClearChunks();
 }
 
 void Abort(PlayState* play) {

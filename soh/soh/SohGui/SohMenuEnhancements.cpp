@@ -859,7 +859,7 @@ void SohMenu::AddMenuEnhancements() {
         .Options(CheckboxOptions().Tooltip("Adult Link carries no sheath on his back when he has no sword equipped."));
     AddWidget(path, "Unleash DOOM", WIDGET_BUTTON)
         .RaceDisable(true)
-        .Callback([](WidgetInfo& info) { Doom_Start(""); })
+        .Callback([](WidgetInfo& info) { Doom_Start("Test"); })
         .Options(ButtonOptions().Tooltip("Plays DOOM, the end of Hyrule (about 1:40): a black hole swallows Hyrule "
                                          "Field and Link. In this test version Link wakes up in his house afterwards: "
                                          "nothing is erased and the game is not saved."));
