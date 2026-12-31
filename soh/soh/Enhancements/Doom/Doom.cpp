@@ -60,7 +60,7 @@ constexpr s32 kGone = 1400;   // Link disappears in the light
 constexpr s32 kFar = 1420;    // aerial shot: Hyrule goes dark and falls apart
 constexpr s32 kFinal = 1680;  // the hole fills the screen
 constexpr s32 kVoid = 1800;   // black screen
-constexpr s32 kTextIn = 1825; // final text
+constexpr s32 kTextIn = 1810; // final text
 constexpr s32 kEnd = 1960;    // erase (or wake up, in the test version)
 
 constexpr s32 kSegs = 96;
@@ -538,8 +538,8 @@ f32 HoleScale(s32 f) {
     s += 2.0f * Progress(f, kSky, kSuck);
     s += 3.0f * Progress(f, kSuck, kFar);
     s += 8.0f * Progress(f, kFar, kFinal);
-    f32 t = Linear(f, kFinal, kVoid);
-    s += 90.0f * t * t * t;
+    // The end: the hole keeps growing a little while the camera flies into it.
+    s += 4.0f * Progress(f, kFinal, kVoid);
     return s;
 }
 
@@ -765,6 +765,31 @@ void SetCamera(PlayState* play, Vec3f at, Vec3f eye, f32 fov) {
         Play_CameraSetAtEye(play, sCamId, &at, &eye);
         Play_CameraSetFov(play, sCamId, fov);
     }
+}
+
+// Like SetCamera, with the picture turned by `roll` radians around the view direction.
+void SetCameraRolled(PlayState* play, Vec3f at, Vec3f eye, f32 fov, f32 roll) {
+    if (sCamId == CAM_ID_NONE || Play_GetCamera(play, sCamId) == nullptr) {
+        return;
+    }
+    Vec3f d = V(at.x - eye.x, at.y - eye.y, at.z - eye.z);
+    f32 len = Length(d);
+    if (len < 1.0f) {
+        return;
+    }
+    d = Mul(d, 1.0f / len);
+    // right = d x worldUp, trueUp = right x d
+    Vec3f r = V(-d.z, 0.0f, d.x);
+    f32 rl = Length(r);
+    if (rl < 0.001f) {
+        r = V(1.0f, 0.0f, 0.0f);
+    } else {
+        r = Mul(r, 1.0f / rl);
+    }
+    Vec3f u = V(r.y * d.z - r.z * d.y, r.z * d.x - r.x * d.z, r.x * d.y - r.y * d.x);
+    Vec3f up = Add(Mul(u, cosf(roll)), Mul(r, sinf(roll)));
+    Play_CameraSetAtEyeUp(play, sCamId, &at, &eye, &up);
+    Play_CameraSetFov(play, sCamId, fov);
 }
 
 void StartQuake(PlayState* play, s16 y, s16 duration) {
@@ -1149,9 +1174,18 @@ void UpdateCamera(PlayState* play, s32 f) {
         f32 t = Progress(f, kFar, kFinal);
         Vec3f eye = Around(Lerp(-1600.0f, -4600.0f, t), Lerp(400.0f, 900.0f, t), Lerp(1800.0f, 6200.0f, t));
         SetCamera(play, LerpV(sOrigin, sHolePos, Lerp(0.45f, 0.8f, t)), eye, 70.0f);
-    } else { // 13. the end: fixed on the hole while it fills the screen
-        Vec3f eye = Around(-4600.0f, 900.0f, 6200.0f);
-        SetCamera(play, sHolePos, eye, 70.0f);
+    } else { // 13. the end: the camera dives into the hole, faster and faster, turning, until all is black
+        Vec3f farEye = Around(-4600.0f, 900.0f, 6200.0f);
+        Vec3f lastAt = LerpV(sOrigin, sHolePos, 0.8f);
+        Vec3f at = LerpV(lastAt, sHolePos, Progress(f, kFinal, kFinal + 25));
+        Vec3f away = V(farEye.x - sHolePos.x, farEye.y - sHolePos.y, farEye.z - sHolePos.z);
+        f32 dist = Length(away);
+        // It stops just in front of the center, well inside the black sphere, so the screen is all black.
+        f32 stop = HoleScale(f) * 100.0f * 0.3f;
+        Vec3f stopEye = Add(sHolePos, Mul(away, stop / dist));
+        f32 t = Linear(f, kFinal + 10, kVoid - 15);
+        Vec3f eye = LerpV(farEye, stopEye, t * t * t);
+        SetCameraRolled(play, at, eye, Lerp(70.0f, 100.0f, t * t), 1.5f * (f32)M_PI * t * t);
     }
 }
 
@@ -1417,7 +1451,7 @@ static void DrawCinematic() {
 
     // Solid pieces of ground and their scars first, then the hole behind everything, debris, and the hole's front.
     DrawChunks(dl, play);
-    bool holeOn = f < kFinal + 60;
+    bool holeOn = f < kVoid;
     if (holeOn) {
         DrawHoleBack(dl, play, f);
     }
@@ -1455,7 +1489,7 @@ static void DrawCinematic() {
 
     Gfx* o = OVERLAY_DISP;
     // Black screen at the end.
-    f32 black = Progress(f, kFinal + 60, kVoid);
+    f32 black = Progress(f, kVoid - 12, kVoid);
     if (black > 0.0f) {
         o = Gfx_SetupDL_57(o);
         gDPSetPrimColor(o++, 0, 0, 0, 0, 0, ToU8(255.0f * black));
