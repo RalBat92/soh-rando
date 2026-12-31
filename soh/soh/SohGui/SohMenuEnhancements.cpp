@@ -860,8 +860,9 @@ void SohMenu::AddMenuEnhancements() {
     AddWidget(path, "Unleash DOOM", WIDGET_BUTTON)
         .RaceDisable(true)
         .Callback([](WidgetInfo& info) { Doom_Start(""); })
-        .Options(ButtonOptions().Tooltip("Plays the DOOM cinematic: a black hole swallows Hyrule and Link wakes up in "
-                                         "his house. Nothing is lost and the game is not saved."));
+        .Options(ButtonOptions().Tooltip("Plays DOOM, the end of Hyrule (about 1:40): a black hole swallows Hyrule "
+                                         "Field and Link. In this test version Link wakes up in his house afterwards: "
+                                         "nothing is erased and the game is not saved."));
     AddWidget(path, "Draw Distance", WIDGET_SEPARATOR_TEXT).RaceDisable(false);
     AddWidget(path, "Increase Actor Draw Distance: %dx", WIDGET_CVAR_SLIDER_INT)
         .CVar(CVAR_ENHANCEMENT("DisableDrawDistance"))

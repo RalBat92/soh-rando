@@ -1,5 +1,6 @@
 #include "Doom.h"
 
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <mutex>
@@ -23,66 +24,197 @@ void FrameInterpolation_RecordOpenChild(const void* a, int b);
 void FrameInterpolation_RecordCloseChild(void);
 }
 
+// Declared in OTRGlobals.h for C only.
+int16_t OTRGetRectDimensionFromLeftEdge(float v);
+int16_t OTRGetRectDimensionFromRightEdge(float v);
+
+// DOOM: the end of Hyrule. A ~1:40 cinematic in Hyrule Field: a black particle rises in front of Link, opens a black
+// hole over the castle, and the hole swallows the field, its actors and Link. See the plan "DOOM, El fin de Hyrule".
+
 namespace {
 
 enum class DoomState { Idle, Pending, ToField, Cinematic, ToHouse, WakeUp };
 
+// Accretion disc tilt; Raul liked both mock-ups, so the cinematic uses both. Style B (the disc seen 30 degrees from
+// above, wide open) in the close shots of the birth, the suction and Link's fall; style A (the disc turned 30 degrees
+// on screen, seen almost edge-on) in the aerial shot and the end, blending while the camera rises.
+constexpr f32 kStyleARollDeg = 30.0f;
+constexpr f32 kStyleAInclineDeg = 9.0f;
+constexpr f32 kStyleBRollDeg = 0.0f;
+constexpr f32 kStyleBInclineDeg = 30.0f;
+
+// Timeline, in game frames (20 per second). The white flash and the warp to the field come before frame 0.
+constexpr s32 kWarn = 120;    // the ground trembles, Link turns around
+constexpr s32 kCrack = 220;   // a purple crack opens, the black particle peeks out
+constexpr s32 kSlow = 320;    // slow motion: the particle rises in front of Link's face
+constexpr s32 kName = 345;    // "DOOM / invocado por ..."
+constexpr s32 kAscent = 480;  // the particle shoots up over the castle
+constexpr s32 kBirth = 560;   // it bursts and the black hole opens
+constexpr s32 kSky = 720;     // the sky dies: purple nebula and stars
+constexpr s32 kSuck = 920;    // trees, rocks, enemies and debris fly into the hole
+constexpr s32 kResist = 1120; // Link braces against the pull
+constexpr s32 kScream = 1250; // Link screams
+constexpr s32 kDrag = 1280;   // Link is torn off the ground and dragged into the disc
+constexpr s32 kGone = 1400;   // Link disappears in the light
+constexpr s32 kFar = 1420;    // aerial shot: Hyrule goes dark and falls apart
+constexpr s32 kFinal = 1680;  // the hole fills the screen
+constexpr s32 kVoid = 1800;   // black screen
+constexpr s32 kTextIn = 1825; // final text
+constexpr s32 kEnd = 1960;    // erase (or wake up, in the test version)
+
+constexpr s32 kSegs = 96;
+constexpr s32 kMaxParticles = 420;
+
+struct Particle {
+    Vec3f pos;
+    Vec3f vel;
+    Color_RGBA8 color;
+    f32 size;
+    f32 angle;
+    f32 spin;
+    s16 life;
+    bool alive;
+};
+
+struct Flyer {
+    Actor* actor;
+    Vec3f start;
+    Vec3f scale;
+    s32 startFrame;
+    s32 duration;
+    s16 spinX;
+    s16 spinZ;
+};
+
 std::atomic<DoomState> sState{ DoomState::Idle };
-std::mutex sNameMutex;
+std::mutex sStartMutex;
 std::string sSummoner;
+DoomEndFunc sPendingEnd = nullptr;
+DoomEndFunc sOnEnd = nullptr;
 
 s32 sFrame = 0;
 bool sArrived = false;
 s16 sCamId = CAM_ID_NONE;
 s16 sQuakeIdx = -1;
-Vec3f sOrigin;
-Vec3f sForward;
+Vec3f sOrigin; // Link's position when the cinematic starts
+Vec3f sToHole; // horizontal direction from Link toward the hole (over the castle)
+Vec3f sRight;  // horizontal, perpendicular to sToHole
 Vec3f sHolePos;
 Vec3f sOrbPos;
-std::string sText;
+Vec3f sLinkPos;
+Vec3f sDragStart;
+f32 sEyeH = 50.0f;
+s16 sYawStart = 0;
+bool sLinkHeld = false;   // position and spin of Link are driven by the cinematic
+bool sLinkTurned = false; // only the yaw is driven
+s16 sLinkYaw = 0;
+s16 sLinkRotX = 0;
+s16 sLinkRotZ = 0;
+f32 sLinkScale = 0.01f;
+f32 sLinkBaseScale = 0.01f;
+std::string sNameText;
+std::string sFinalText;
+s32 sCsAction = -1;
 
-// Cinematic timeline, in game frames (20 per second); about as long as Majora's Mask's moon crash.
-constexpr s32 kCrackStart = 60;
-constexpr s32 kOrbEmerge = 120;
-constexpr s32 kSlowStart = 140;
-constexpr s32 kNameShow = 165;
-constexpr s32 kAscentStart = 260;
-constexpr s32 kHoleOpen = 330;
-constexpr s32 kSwallowStart = 470;
-constexpr s32 kBlackout = 560;
-constexpr s32 kEnd = 600;
-
-constexpr s32 kRingSegments = 48;
-
-struct Band {
-    f32 inner, outer;
-    Color_RGBA8 innerColor, outerColor;
-};
-
-std::vector<Vtx> sHoleVtx;
+std::vector<Vtx> sNebulaVtx;
+std::vector<Vtx> sGlowVtx;
+std::vector<Vtx> sLensVtx;
+std::vector<Vtx> sHorizonVtx;
+std::vector<Vtx> sDiscFarVtx;
+std::vector<Vtx> sDiscNearVtx;
 std::vector<Vtx> sOrbVtx;
-std::vector<Vtx> sSwirlVtx;
+std::vector<Vtx> sCrackVtx;
+std::vector<Vtx> sFlashVtx;
+std::vector<Vtx> sParticleVtx;
+std::array<Particle, kMaxParticles> sParticles;
+std::vector<Flyer> sFlyers;
+
+// ---------------------------------------------------------------- math helpers
 
 f32 Lerp(f32 a, f32 b, f32 t) {
     return a + (b - a) * t;
 }
 
-f32 Progress(s32 frame, s32 start, s32 end) {
-    if (frame <= start) {
-        return 0.0f;
-    }
-    if (frame >= end) {
-        return 1.0f;
-    }
-    f32 t = (f32)(frame - start) / (f32)(end - start);
+f32 Clamp01(f32 x) {
+    return x < 0.0f ? 0.0f : (x > 1.0f ? 1.0f : x);
+}
+
+f32 Smooth(f32 a, f32 b, f32 x) {
+    f32 t = Clamp01((x - a) / (b - a));
     return t * t * (3.0f - 2.0f * t);
 }
 
-Vtx MakeVtx(f32 x, f32 y, Color_RGBA8 c) {
+// Eased 0..1 progress of the timeline between two frames.
+f32 Progress(s32 frame, s32 start, s32 end) {
+    return Smooth((f32)start, (f32)end, (f32)frame);
+}
+
+f32 Linear(s32 frame, s32 start, s32 end) {
+    return Clamp01((f32)(frame - start) / (f32)(end - start));
+}
+
+Vec3f V(f32 x, f32 y, f32 z) {
+    Vec3f v = { x, y, z };
+    return v;
+}
+
+Vec3f Add(Vec3f a, Vec3f b) {
+    return V(a.x + b.x, a.y + b.y, a.z + b.z);
+}
+
+Vec3f Mul(Vec3f a, f32 k) {
+    return V(a.x * k, a.y * k, a.z * k);
+}
+
+Vec3f LerpV(Vec3f a, Vec3f b, f32 t) {
+    return V(Lerp(a.x, b.x, t), Lerp(a.y, b.y, t), Lerp(a.z, b.z, t));
+}
+
+Vec3f Bezier(Vec3f a, Vec3f b, Vec3f c, f32 t) {
+    return LerpV(LerpV(a, b, t), LerpV(b, c, t), t);
+}
+
+f32 Length(Vec3f v) {
+    return sqrtf(v.x * v.x + v.y * v.y + v.z * v.z);
+}
+
+// A point around Link: `toward` units toward the hole, `side` to the right, `up` above his feet.
+Vec3f Around(f32 toward, f32 side, f32 up) {
+    return V(sOrigin.x + sToHole.x * toward + sRight.x * side, sOrigin.y + up,
+             sOrigin.z + sToHole.z * toward + sRight.z * side);
+}
+
+// Smooth, repeatable pseudo-noise in 0..1 used to break up the gas and the nebula.
+f32 Noise(f32 r, f32 a) {
+    return 0.5f + 0.25f * sinf(a * 7.0f + r * 13.0f + 1.3f) + 0.15f * sinf(a * 17.0f - r * 29.0f + 4.1f) +
+           0.10f * sinf(a * 31.0f + r * 5.0f + 2.7f);
+}
+
+u8 ToU8(f32 x) {
+    return (u8)(x < 0.0f ? 0.0f : (x > 255.0f ? 255.0f : x));
+}
+
+Color_RGBA8 Rgba(f32 r, f32 g, f32 b, f32 a) {
+    Color_RGBA8 c = { ToU8(r), ToU8(g), ToU8(b), ToU8(a) };
+    return c;
+}
+
+// White at the inner edge of the disc, gold in the middle, orange outside.
+Color_RGBA8 DiscGradient(f32 t, f32 alpha) {
+    t = Clamp01(t);
+    if (t < 0.5f) {
+        f32 k = t * 2.0f;
+        return Rgba(255.0f, Lerp(248.0f, 190.0f, k), Lerp(230.0f, 80.0f, k), alpha);
+    }
+    f32 k = t * 2.0f - 1.0f;
+    return Rgba(255.0f, Lerp(190.0f, 110.0f, k), Lerp(80.0f, 30.0f, k), alpha);
+}
+
+Vtx MakeVtx(f32 x, f32 y, f32 z, Color_RGBA8 c) {
     Vtx v = {};
     v.v.ob[0] = (s16)x;
     v.v.ob[1] = (s16)y;
-    v.v.ob[2] = 0;
+    v.v.ob[2] = (s16)z;
     v.v.cn[0] = c.r;
     v.v.cn[1] = c.g;
     v.v.cn[2] = c.b;
@@ -90,64 +222,269 @@ Vtx MakeVtx(f32 x, f32 y, Color_RGBA8 c) {
     return v;
 }
 
-// Quads of 4 vertices: (inner a, outer a, outer b, inner b), radius 100 = scale 1.
-void BuildDisc(std::vector<Vtx>& out, const std::vector<Band>& bands, bool swirl) {
-    out.clear();
-    for (const Band& band : bands) {
-        for (s32 i = 0; i < kRingSegments; i++) {
-            f32 a0 = (f32)i / kRingSegments * 2.0f * (f32)M_PI;
-            f32 a1 = (f32)(i + 1) / kRingSegments * 2.0f * (f32)M_PI;
-            Color_RGBA8 in0 = band.innerColor, out0 = band.outerColor;
-            Color_RGBA8 in1 = band.innerColor, out1 = band.outerColor;
-            if (swirl) {
-                // Three spiral arms: brightness follows the angle, shifted with the radius.
-                auto arm = [](f32 angle) { return (u8)(255.0f * (0.5f + 0.5f * sinf(angle * 3.0f))); };
-                in0.a = (u8)(in0.a * arm(a0) / 255);
-                in1.a = (u8)(in1.a * arm(a1) / 255);
-                out0.a = (u8)(out0.a * arm(a0 + 1.2f) / 255);
-                out1.a = (u8)(out1.a * arm(a1 + 1.2f) / 255);
-            }
-            out.push_back(MakeVtx(cosf(a0) * band.inner * 100.0f, sinf(a0) * band.inner * 100.0f, in0));
-            out.push_back(MakeVtx(cosf(a0) * band.outer * 100.0f, sinf(a0) * band.outer * 100.0f, out0));
-            out.push_back(MakeVtx(cosf(a1) * band.outer * 100.0f, sinf(a1) * band.outer * 100.0f, out1));
-            out.push_back(MakeVtx(cosf(a1) * band.inner * 100.0f, sinf(a1) * band.inner * 100.0f, in1));
+// ---------------------------------------------------------------- meshes
+// Meshes are lists of quads (4 vertices each). One unit of radius is 100 in vertex space (scale 1 = 100 game units).
+
+template <typename ColorFn>
+void AddRing(std::vector<Vtx>& out, f32 r0, f32 r1, s32 radialSteps, f32 a0, f32 a1, s32 segs, f32 yStretch,
+             ColorFn color) {
+    for (s32 k = 0; k < radialSteps; k++) {
+        f32 ra = Lerp(r0, r1, (f32)k / radialSteps);
+        f32 rb = Lerp(r0, r1, (f32)(k + 1) / radialSteps);
+        for (s32 i = 0; i < segs; i++) {
+            f32 aa = Lerp(a0, a1, (f32)i / segs);
+            f32 ab = Lerp(a0, a1, (f32)(i + 1) / segs);
+            out.push_back(MakeVtx(cosf(aa) * ra * 100.0f, sinf(aa) * ra * 100.0f * yStretch, 0, color(ra, aa)));
+            out.push_back(MakeVtx(cosf(aa) * rb * 100.0f, sinf(aa) * rb * 100.0f * yStretch, 0, color(rb, aa)));
+            out.push_back(MakeVtx(cosf(ab) * rb * 100.0f, sinf(ab) * rb * 100.0f * yStretch, 0, color(rb, ab)));
+            out.push_back(MakeVtx(cosf(ab) * ra * 100.0f, sinf(ab) * ra * 100.0f * yStretch, 0, color(ra, ab)));
         }
     }
 }
 
-void BuildMeshes() {
-    if (!sHoleVtx.empty()) {
-        return;
-    }
-    const Color_RGBA8 black = { 0, 0, 0, 255 };
-    const Color_RGBA8 violet = { 150, 40, 255, 255 };
-    const Color_RGBA8 violetClear = { 90, 0, 160, 0 };
-    BuildDisc(sHoleVtx,
-              { { 0.0f, 0.62f, black, black }, { 0.62f, 0.72f, black, violet }, { 0.72f, 1.0f, violet, violetClear } },
-              false);
-    BuildDisc(sSwirlVtx, { { 0.65f, 1.6f, { 200, 120, 255, 200 }, { 80, 0, 140, 0 } } }, true);
-    BuildDisc(sOrbVtx, { { 0.0f, 0.55f, black, black }, { 0.55f, 1.0f, { 120, 30, 220, 230 }, { 60, 0, 120, 0 } } },
-              false);
+void AddQuad(std::vector<Vtx>& out, f32 cx, f32 cy, f32 half, Color_RGBA8 c) {
+    out.push_back(MakeVtx(cx - half, cy - half, 0, c));
+    out.push_back(MakeVtx(cx + half, cy - half, 0, c));
+    out.push_back(MakeVtx(cx + half, cy + half, 0, c));
+    out.push_back(MakeVtx(cx - half, cy + half, 0, c));
 }
 
-void DrawDisc(Gfx*& dl, PlayState* play, std::vector<Vtx>& vtx, Vec3f pos, f32 scale, f32 roll, bool flat, u8 alpha,
+void BuildStaticMeshes() {
+    if (!sHorizonVtx.empty()) {
+        return;
+    }
+    const f32 tau = 2.0f * (f32)M_PI;
+
+    // 1. Nebula: purple and blue clouds in a slow spiral, with stars, big and see-through.
+    AddRing(sNebulaVtx, 1.1f, 7.5f, 16, 0.0f, tau, kSegs, 1.0f, [](f32 r, f32 a) {
+        f32 n = Noise(r * 0.7f, a);
+        f32 arm = 0.5f + 0.5f * cosf(2.0f * (a - 1.6f * logf(r + 0.3f)) + 3.0f * n);
+        f32 fall = expf(-powf(r / 4.6f, 1.6f)) * Smooth(1.0f, 1.9f, r);
+        f32 alpha = 150.0f * arm * arm * fall * (0.55f + 0.9f * n);
+        f32 blue = Noise(r * 1.3f + 3.0f, a * 0.5f);
+        return Rgba(Lerp(160.0f, 70.0f, blue), Lerp(50.0f, 55.0f, blue), Lerp(235.0f, 180.0f, blue), alpha);
+    });
+    u32 seed = 12345;
+    auto rnd = [&seed]() {
+        seed = seed * 1664525u + 1013904223u;
+        return (f32)((seed >> 8) & 0xFFFF) / 65535.0f;
+    };
+    for (s32 i = 0; i < 260; i++) {
+        f32 r = Lerp(1.7f, 9.5f, rnd());
+        f32 a = rnd() * tau;
+        f32 size = Lerp(1.5f, 4.0f, rnd() * rnd());
+        AddQuad(sNebulaVtx, cosf(a) * r * 100.0f, sinf(a) * r * 100.0f, size,
+                Rgba(255.0f, 245.0f, 255.0f, Lerp(110.0f, 255.0f, rnd())));
+    }
+
+    // 5. Glow: golden halo around everything.
+    AddRing(sGlowVtx, 0.95f, 2.8f, 8, 0.0f, tau, kSegs, 1.0f, [](f32 r, f32 a) {
+        f32 t = Clamp01((r - 0.95f) / (2.8f - 0.95f));
+        return Rgba(255.0f, 170.0f, 70.0f, 175.0f * (1.0f - t) * (1.0f - t));
+    });
+
+    // 3. Ring of light: the disc's light bent around the sphere, bright on top, thinner below, brighter on the left.
+    for (s32 k = 0; k < 6; k++) {
+        f32 u0 = (f32)k / 6.0f;
+        f32 u1 = (f32)(k + 1) / 6.0f;
+        for (s32 i = 0; i < kSegs; i++) {
+            f32 a0 = tau * i / kSegs;
+            f32 a1 = tau * (i + 1) / kSegs;
+            auto point = [](f32 a, f32 u, f32* x, f32* y, Color_RGBA8* c) {
+                f32 top = 0.55f + 0.45f * sinf(a);
+                f32 width = 0.56f * top;
+                f32 r = 1.04f + width * u;
+                f32 dopp = 0.6f + 0.4f * (-cosf(a));
+                f32 n = Noise(r, a);
+                f32 alpha = 255.0f * top * dopp * (1.0f - u) * (0.75f + 0.5f * n);
+                *x = cosf(a) * r * 100.0f;
+                *y = sinf(a) * r * 100.0f * 1.1f;
+                *c = DiscGradient(u * 0.6f, alpha);
+            };
+            f32 x, y;
+            Color_RGBA8 c;
+            point(a0, u0, &x, &y, &c);
+            sLensVtx.push_back(MakeVtx(x, y, 0, c));
+            point(a0, u1, &x, &y, &c);
+            sLensVtx.push_back(MakeVtx(x, y, 0, c));
+            point(a1, u1, &x, &y, &c);
+            sLensVtx.push_back(MakeVtx(x, y, 0, c));
+            point(a1, u0, &x, &y, &c);
+            sLensVtx.push_back(MakeVtx(x, y, 0, c));
+        }
+    }
+
+    // 4. Horizon: perfect black sphere with a thin sharp rim of light.
+    const Color_RGBA8 black = { 0, 0, 0, 255 };
+    AddRing(sHorizonVtx, 0.0f, 0.99f, 1, 0.0f, tau, kSegs, 1.0f, [black](f32 r, f32 a) { return black; });
+    AddRing(sHorizonVtx, 0.99f, 1.05f, 2, 0.0f, tau, kSegs, 1.0f, [](f32 r, f32 a) {
+        f32 t = Clamp01((r - 0.99f) / 0.06f);
+        return Rgba(255.0f, 240.0f, 210.0f, 235.0f * (1.0f - t));
+    });
+
+    // The black particle: black core with a violet glow.
+    AddRing(sOrbVtx, 0.0f, 0.55f, 1, 0.0f, tau, 32, 1.0f, [black](f32 r, f32 a) { return black; });
+    AddRing(sOrbVtx, 0.55f, 1.0f, 2, 0.0f, tau, 32, 1.0f, [](f32 r, f32 a) {
+        f32 t = Clamp01((r - 0.55f) / 0.45f);
+        return Rgba(Lerp(140.0f, 60.0f, t), Lerp(40.0f, 0.0f, t), Lerp(240.0f, 120.0f, t), 235.0f * (1.0f - t));
+    });
+
+    // The crack: a violet glow on the ground with jagged spokes.
+    AddRing(sCrackVtx, 0.0f, 1.0f, 3, 0.0f, tau, 32, 1.0f,
+            [](f32 r, f32 a) { return Rgba(170.0f, 70.0f, 255.0f, 200.0f * (1.0f - r) * (1.0f - r)); });
+    for (s32 i = 0; i < 9; i++) {
+        f32 a = tau * i / 9.0f + 0.4f * rnd();
+        f32 len = Lerp(1.4f, 2.6f, rnd()) * 100.0f;
+        f32 w = 7.0f;
+        f32 cx = cosf(a), cy = sinf(a);
+        f32 nx = -cy * w, ny = cx * w;
+        Color_RGBA8 inner = Rgba(220.0f, 150.0f, 255.0f, 255.0f);
+        Color_RGBA8 outer = Rgba(120.0f, 20.0f, 220.0f, 0.0f);
+        sCrackVtx.push_back(MakeVtx(nx, ny, 0, inner));
+        sCrackVtx.push_back(MakeVtx(cx * len + nx * 0.2f, cy * len + ny * 0.2f, 0, outer));
+        sCrackVtx.push_back(MakeVtx(cx * len - nx * 0.2f, cy * len - ny * 0.2f, 0, outer));
+        sCrackVtx.push_back(MakeVtx(-nx, -ny, 0, inner));
+    }
+
+    // The flash at the birth of the hole.
+    AddRing(sFlashVtx, 0.0f, 1.0f, 4, 0.0f, tau, 48, 1.0f, [](f32 r, f32 a) {
+        return Rgba(255.0f, Lerp(250.0f, 200.0f, r), Lerp(235.0f, 120.0f, r), 255.0f * (1.0f - r * r));
+    });
+}
+
+// 2. Accretion disc, rebuilt every frame so its gas streaks turn. The half behind the hole (top, local y > 0) is
+// drawn before the horizon and the front half after it.
+void BuildDisc(f32 spin) {
+    const f32 r0 = 1.42f, r1 = 3.4f;
+    auto color = [spin, r0, r1](f32 r, f32 a) {
+        f32 t = Clamp01((r - r0) / (r1 - r0));
+        f32 bright = powf(1.0f - 0.6f * t, 1.2f);
+        f32 streak = 0.62f + 0.38f * sinf(r * 23.0f + 4.0f * Noise(r, a - spin));
+        f32 dopp = 0.25f + 0.75f * (0.5f - 0.5f * cosf(a)); // the left side turns toward the camera and shines more
+        f32 edge = Smooth(r0, r0 + 0.12f, r) * (1.0f - Smooth(r1 - 0.5f, r1, r));
+        f32 alpha = 255.0f * Clamp01(bright * streak * (0.35f + 0.9f * dopp)) * edge;
+        return DiscGradient(t, alpha);
+    };
+    sDiscFarVtx.clear();
+    sDiscNearVtx.clear();
+    AddRing(sDiscFarVtx, r0, r1, 10, 0.0f, (f32)M_PI, kSegs / 2, 1.0f, color);
+    AddRing(sDiscNearVtx, r0, r1, 10, (f32)M_PI, 2.0f * (f32)M_PI, kSegs / 2, 1.0f, color);
+}
+
+// ---------------------------------------------------------------- drawing
+
+enum class Orient { Billboard, Flat, Disc };
+
+f32 sDiscIncline = 0.0f; // radians, set each frame by DrawHole
+
+// 0 = style B, 1 = style A.
+f32 DiscStyleA(s32 f);
+
+void DrawMesh(Gfx*& dl, PlayState* play, std::vector<Vtx>& vtx, Vec3f pos, f32 scale, f32 roll, Orient orient, u8 alpha,
               s32 id) {
-    if (scale <= 0.0f || alpha == 0) {
+    if (scale <= 0.0f || alpha == 0 || vtx.empty()) {
         return;
     }
     ::FrameInterpolation_RecordOpenChild(&sState, id);
     Matrix_Translate(pos.x, pos.y, pos.z, MTXMODE_NEW);
-    if (flat) {
+    if (orient == Orient::Flat) {
         Matrix_RotateX(-(f32)M_PI / 2.0f, MTXMODE_APPLY);
+        Matrix_RotateZ(roll, MTXMODE_APPLY);
     } else {
         Matrix_ReplaceRotation(&play->billboardMtxF);
+        Matrix_RotateZ(roll, MTXMODE_APPLY);
+        if (orient == Orient::Disc) {
+            Matrix_RotateX(-((f32)M_PI / 2.0f - sDiscIncline), MTXMODE_APPLY);
+        }
     }
-    Matrix_RotateZ(roll, MTXMODE_APPLY);
     Matrix_Scale(scale, scale, scale, MTXMODE_APPLY);
     gSPMatrix(dl++, MATRIX_NEWMTX(play->state.gfxCtx), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_MODELVIEW);
     gDPSetPrimColor(dl++, 0, 0, 255, 255, 255, alpha);
     for (size_t i = 0; i + 3 < vtx.size(); i += 4) {
         gSPVertex(dl++, (uintptr_t)&vtx[i], 4, 0);
+        gSP2Triangles(dl++, 0, 1, 2, 0, 0, 2, 3, 0);
+    }
+    ::FrameInterpolation_RecordCloseChild();
+}
+
+// Size of the hole (1 = 100 game units of radius) along the timeline.
+f32 HoleScale(s32 f) {
+    if (f < kBirth) {
+        return 0.0f;
+    }
+    f32 s = 7.0f * (1.0f - powf(1.0f - Linear(f, kBirth, kBirth + 40), 3.0f));
+    s += 2.0f * Progress(f, kSky, kSuck);
+    s += 3.0f * Progress(f, kSuck, kFar);
+    s += 8.0f * Progress(f, kFar, kFinal);
+    f32 t = Linear(f, kFinal, kVoid);
+    s += 90.0f * t * t * t;
+    return s;
+}
+
+f32 DiscStyleA(s32 f) {
+    return Progress(f, kFar + 40, kFinal - 60);
+}
+
+// Tremors make the glow breathe.
+f32 GlowPulse(s32 f) {
+    f32 strength = 0.12f + 0.25f * Progress(f, kSuck, kFar);
+    return 1.0f + strength * sinf((f32)f * 0.45f) * sinf((f32)f * 0.17f);
+}
+
+void DrawHole(Gfx*& dl, PlayState* play, s32 f) {
+    f32 scale = HoleScale(f);
+    if (scale <= 0.0f) {
+        return;
+    }
+    f32 a = DiscStyleA(f);
+    const f32 deg = (f32)M_PI / 180.0f;
+    const f32 roll = Lerp(kStyleBRollDeg, kStyleARollDeg, a) * deg;
+    sDiscIncline = Lerp(kStyleBInclineDeg, kStyleAInclineDeg, a) * deg;
+    f32 t = (f32)f;
+    f32 skyIn = Progress(f, kBirth + 20, kSky + 60);
+    // The nebula turns once every ~40 s, the disc once every ~4 s.
+    DrawMesh(dl, play, sNebulaVtx, sHolePos, scale, t * (2.0f * (f32)M_PI / 800.0f), Orient::Billboard,
+             ToU8(255.0f * skyIn), 10);
+    f32 pulse = GlowPulse(f);
+    DrawMesh(dl, play, sGlowVtx, sHolePos, scale * pulse, 0.0f, Orient::Billboard, ToU8(230.0f * pulse), 11);
+    BuildDisc(t * (2.0f * (f32)M_PI / 80.0f));
+    DrawMesh(dl, play, sDiscFarVtx, sHolePos, scale, roll, Orient::Disc, 255, 12);
+    DrawMesh(dl, play, sLensVtx, sHolePos, scale, roll, Orient::Billboard, ToU8(220.0f + 35.0f * (pulse - 1.0f)), 13);
+    DrawMesh(dl, play, sHorizonVtx, sHolePos, scale, 0.0f, Orient::Billboard, 255, 14);
+    DrawMesh(dl, play, sDiscNearVtx, sHolePos, scale, roll, Orient::Disc, 255, 15);
+}
+
+void DrawParticles(Gfx*& dl, PlayState* play) {
+    MtxF& bb = play->billboardMtxF;
+    Vec3f right = V(bb.mf[0][0], bb.mf[0][1], bb.mf[0][2]);
+    Vec3f up = V(bb.mf[1][0], bb.mf[1][1], bb.mf[1][2]);
+    sParticleVtx.clear();
+    for (Particle& p : sParticles) {
+        if (!p.alive) {
+            continue;
+        }
+        f32 c = cosf(p.angle) * p.size, s = sinf(p.angle) * p.size;
+        Vec3f ax = Add(Mul(right, c), Mul(up, s));
+        Vec3f ay = Add(Mul(right, -s), Mul(up, c));
+        Vec3f rel = V(p.pos.x - sOrigin.x, p.pos.y - sOrigin.y, p.pos.z - sOrigin.z);
+        if (fabsf(rel.x) > 30000.0f || fabsf(rel.y) > 30000.0f || fabsf(rel.z) > 30000.0f) {
+            continue;
+        }
+        Vec3f corners[4] = { Add(rel, Add(Mul(ax, -1.0f), Mul(ay, -1.0f))), Add(rel, Add(ax, Mul(ay, -1.0f))),
+                             Add(rel, Add(ax, ay)), Add(rel, Add(Mul(ax, -1.0f), ay)) };
+        for (Vec3f& corner : corners) {
+            sParticleVtx.push_back(MakeVtx(corner.x, corner.y, corner.z, p.color));
+        }
+    }
+    if (sParticleVtx.empty()) {
+        return;
+    }
+    ::FrameInterpolation_RecordOpenChild(&sParticles, 0);
+    Matrix_Translate(sOrigin.x, sOrigin.y, sOrigin.z, MTXMODE_NEW);
+    gSPMatrix(dl++, MATRIX_NEWMTX(play->state.gfxCtx), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_MODELVIEW);
+    gDPSetPrimColor(dl++, 0, 0, 255, 255, 255, 255);
+    for (size_t i = 0; i + 3 < sParticleVtx.size(); i += 4) {
+        gSPVertex(dl++, (uintptr_t)&sParticleVtx[i], 4, 0);
         gSP2Triangles(dl++, 0, 1, 2, 0, 0, 2, 3, 0);
     }
     ::FrameInterpolation_RecordCloseChild();
@@ -166,6 +503,34 @@ std::string Sanitize(const std::string& in) {
                 out.push_back(kLatin[n - 0x80]);
             }
         }
+    }
+    return out;
+}
+
+// The save file's name, from the file-select alphabet to plain text.
+std::string SaveFileName() {
+    std::string out;
+    for (s32 i = 0; i < 8; i++) {
+        u8 c = gSaveContext.playerName[i];
+        if (c <= 0x09) {
+            out.push_back((char)('0' + c));
+        } else if (c >= 0x0A && c <= 0x23) {
+            out.push_back((char)('A' + c - 0x0A));
+        } else if (c >= 0x24 && c <= 0x3D) {
+            out.push_back((char)('a' + c - 0x24));
+        } else if (c == 0x3F) {
+            out.push_back('-');
+        } else if (c == 0x40) {
+            out.push_back('.');
+        } else {
+            out.push_back(' ');
+        }
+    }
+    while (!out.empty() && out.back() == ' ') {
+        out.pop_back();
+    }
+    while (!out.empty() && out.front() == ' ') {
+        out.erase(out.begin());
     }
     return out;
 }
@@ -196,10 +561,30 @@ void DrawText(Gfx*& dl, const std::string& s, f32 centerX, f32 y, f32 scale, Col
     }
 }
 
-void PlaySfx(u16 sfx) {
-    Audio_PlaySfxGeneral(sfx, &gSfxDefaultPos, 4, &gSfxDefaultFreqAndVolScale, &gSfxDefaultFreqAndVolScale,
-                         &gSfxDefaultReverb);
+void SetupTextMode(Gfx*& o) {
+    gDPPipeSync(o++);
+    gDPSetOtherMode(o++,
+                    G_AD_DISABLE | G_CD_DISABLE | G_CK_NONE | G_TC_FILT | G_TF_BILERP | G_TT_NONE | G_TL_TILE |
+                        G_TD_CLAMP | G_TP_NONE | G_CYC_1CYCLE | G_PM_NPRIMITIVE,
+                    G_AC_NONE | G_ZS_PRIM | G_RM_XLU_SURF | G_RM_XLU_SURF2);
+    gDPSetCombineLERP(o++, 0, 0, 0, PRIMITIVE, TEXEL0, 0, PRIMITIVE, 0, 0, 0, 0, PRIMITIVE, TEXEL0, 0, PRIMITIVE, 0);
 }
+
+void DrawTextShadowed(Gfx*& o, const std::string& s, f32 y, f32 scale, Color_RGBA8 color) {
+    Color_RGBA8 shadow = { 0, 0, 0, color.a };
+    DrawText(o, s, SCREEN_WIDTH / 2.0f + scale, y + scale, scale, shadow);
+    DrawText(o, s, SCREEN_WIDTH / 2.0f, y, scale, color);
+}
+
+// ---------------------------------------------------------------- sound
+
+void PlaySfx(u16 sfx, f32 volume = 1.0f) {
+    static f32 sVolume;
+    sVolume = volume;
+    Audio_PlaySfxGeneral(sfx, &gSfxDefaultPos, 4, &gSfxDefaultFreqAndVolScale, &sVolume, &gSfxDefaultReverb);
+}
+
+// ---------------------------------------------------------------- game state
 
 bool IsBossScene(s16 scene) {
     switch (scene) {
@@ -238,14 +623,11 @@ void Warp(PlayState* play, s16 entrance, u8 transition) {
     gSaveContext.nextTransitionType = transition;
 }
 
-void SetCamera(PlayState* play, Vec3f at, Vec3f eye) {
+void SetCamera(PlayState* play, Vec3f at, Vec3f eye, f32 fov) {
     if (sCamId != CAM_ID_NONE && Play_GetCamera(play, sCamId) != nullptr) {
         Play_CameraSetAtEye(play, sCamId, &at, &eye);
+        Play_CameraSetFov(play, sCamId, fov);
     }
-}
-
-Vec3f Offset(Vec3f base, f32 forward, f32 up) {
-    return { base.x + sForward.x * forward, base.y + up, base.z + sForward.z * forward };
 }
 
 void StartQuake(PlayState* play, s16 y, s16 duration) {
@@ -258,100 +640,441 @@ void StartQuake(PlayState* play, s16 y, s16 duration) {
     Quake_SetCountdown(sQuakeIdx, duration);
 }
 
+void StopQuake() {
+    if (sQuakeIdx >= 0) {
+        Quake_RemoveFromIdx(sQuakeIdx);
+    }
+    sQuakeIdx = -1;
+}
+
+void SetLinkCsAction(PlayState* play, s32 action) {
+    if (sCsAction != action) {
+        sCsAction = action;
+        Player_SetCsActionWithHaltedActors(play, nullptr, (u8)action);
+    }
+}
+
+// ---------------------------------------------------------------- particles and flying actors
+
+f32 Rand(f32 lo, f32 hi) {
+    return Lerp(lo, hi, Rand_ZeroOne());
+}
+
+void SpawnParticles(s32 count, Vec3f center, f32 rMin, f32 rMax, f32 sizeScale) {
+    for (Particle& p : sParticles) {
+        if (count <= 0) {
+            break;
+        }
+        if (p.alive) {
+            continue;
+        }
+        f32 a = Rand(0.0f, 2.0f * (f32)M_PI);
+        f32 r = Rand(rMin, rMax);
+        p.pos = V(center.x + cosf(a) * r, center.y + Rand(-30.0f, 20.0f), center.z + sinf(a) * r);
+        p.vel = V(Rand(-2.0f, 2.0f), Rand(2.0f, 9.0f), Rand(-2.0f, 2.0f));
+        f32 kind = Rand_ZeroOne();
+        if (kind < 0.4f) { // earth
+            f32 k = Rand(0.6f, 1.0f);
+            p.color = Rgba(95.0f * k, 62.0f * k, 36.0f * k, 255.0f);
+            p.size = Rand(8.0f, 26.0f) * sizeScale;
+        } else if (kind < 0.7f) { // grass
+            f32 k = Rand(0.6f, 1.0f);
+            p.color = Rgba(70.0f * k, 120.0f * k, 40.0f * k, 255.0f);
+            p.size = Rand(4.0f, 14.0f) * sizeScale;
+        } else if (kind < 0.9f) { // golden sparks
+            p.color = Rgba(255.0f, Rand(180.0f, 230.0f), 90.0f, 230.0f);
+            p.size = Rand(2.0f, 6.0f) * sizeScale;
+        } else { // purple sparks
+            p.color = Rgba(190.0f, 100.0f, 255.0f, 220.0f);
+            p.size = Rand(2.0f, 7.0f) * sizeScale;
+        }
+        p.angle = Rand(0.0f, 6.28f);
+        p.spin = Rand(-0.3f, 0.3f);
+        p.life = 420;
+        p.alive = true;
+        count--;
+    }
+}
+
+void UpdateParticles(s32 f) {
+    f32 holeRadius = HoleScale(f) * 100.0f;
+    for (Particle& p : sParticles) {
+        if (!p.alive) {
+            continue;
+        }
+        Vec3f d = V(sHolePos.x - p.pos.x, sHolePos.y - p.pos.y, sHolePos.z - p.pos.z);
+        f32 dist = Length(d);
+        if (dist < holeRadius * 0.9f || --p.life <= 0) {
+            p.alive = false;
+            continue;
+        }
+        Vec3f dir = Mul(d, 1.0f / dist);
+        f32 flat = sqrtf(dir.x * dir.x + dir.z * dir.z) + 0.001f;
+        Vec3f swirl = V(dir.z / flat, 0.0f, -dir.x / flat);
+        f32 pull = 0.5f + 2600.0f / (dist + 500.0f);
+        Vec3f accel = Add(Mul(dir, pull), Add(Mul(swirl, 0.9f), V(0.0f, 0.25f, 0.0f)));
+        p.vel = Add(Mul(p.vel, 0.985f), accel);
+        p.pos = Add(p.pos, p.vel);
+        p.angle += p.spin;
+        // Shrink as they fall into the light.
+        if (dist < holeRadius * 2.0f) {
+            p.size *= 0.97f;
+        }
+    }
+}
+
+void ClearParticles() {
+    for (Particle& p : sParticles) {
+        p.alive = false;
+    }
+}
+
+bool ActorStillExists(PlayState* play, Actor* target) {
+    for (s32 cat = 0; cat < ACTORCAT_MAX; cat++) {
+        for (Actor* a = play->actorCtx.actorLists[cat].head; a != nullptr; a = a->next) {
+            if (a == target) {
+                return a->update != nullptr || a->draw != nullptr;
+            }
+        }
+    }
+    return false;
+}
+
+bool IsFlying(Actor* actor) {
+    for (const Flyer& fl : sFlyers) {
+        if (fl.actor == actor) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Trees, rocks, bushes, enemies and other loose things near Link are torn off and thrown into the hole.
+void GrabActors(PlayState* play, s32 f, s32 maxNew, f32 maxDist) {
+    static const s32 kCats[] = { ACTORCAT_PROP, ACTORCAT_ENEMY, ACTORCAT_NPC, ACTORCAT_MISC, ACTORCAT_ITEMACTION };
+    Player* player = GET_PLAYER(play);
+    for (s32 cat : kCats) {
+        for (Actor* a = play->actorCtx.actorLists[cat].head; a != nullptr && maxNew > 0; a = a->next) {
+            if (a->draw == nullptr || a->update == nullptr || IsFlying(a)) {
+                continue;
+            }
+            if (player != nullptr &&
+                (a == player->naviActor || a == player->heldActor || a->parent == &player->actor)) {
+                continue;
+            }
+            if (a->id == ACTOR_EN_HORSE || a->id == ACTOR_EN_ELF) {
+                continue;
+            }
+            Vec3f pos = a->world.pos;
+            if (Math_Vec3f_DistXYZ(&pos, &sOrigin) > maxDist) {
+                continue;
+            }
+            Flyer fl;
+            fl.actor = a;
+            fl.start = pos;
+            fl.scale = a->scale;
+            fl.startFrame = f;
+            fl.duration = (s32)Rand(70.0f, 120.0f);
+            fl.spinX = (s16)Rand(-0x900, 0x900);
+            fl.spinZ = (s16)Rand(-0x900, 0x900);
+            sFlyers.push_back(fl);
+            maxNew--;
+        }
+    }
+}
+
+void UpdateFlyers(PlayState* play, s32 f) {
+    for (size_t i = 0; i < sFlyers.size();) {
+        Flyer& fl = sFlyers[i];
+        if (!ActorStillExists(play, fl.actor)) {
+            sFlyers.erase(sFlyers.begin() + i);
+            continue;
+        }
+        f32 t = Linear(f, fl.startFrame, fl.startFrame + fl.duration);
+        f32 tt = t * t;
+        Vec3f lift = Add(LerpV(fl.start, sHolePos, 0.3f), V(0.0f, 500.0f, 0.0f));
+        Actor* a = fl.actor;
+        a->world.pos = Bezier(fl.start, lift, sHolePos, tt);
+        a->shape.rot.x += fl.spinX;
+        a->shape.rot.z += fl.spinZ;
+        f32 k = 1.0f - Smooth(0.55f, 1.0f, t);
+        a->scale = V(fl.scale.x * k, fl.scale.y * k, fl.scale.z * k);
+        if (t >= 1.0f) {
+            Actor_Kill(a);
+            sFlyers.erase(sFlyers.begin() + i);
+            continue;
+        }
+        i++;
+    }
+}
+
+// ---------------------------------------------------------------- the cinematic
+
 void BeginCinematic(PlayState* play) {
     Player* player = GET_PLAYER(play);
     sOrigin = player->actor.world.pos;
-    s16 yaw = player->actor.shape.rot.y;
-    sForward = { Math_SinS(yaw), 0.0f, Math_CosS(yaw) };
-    sHolePos = Offset(sOrigin, -2600.0f, 1500.0f);
-    sOrbPos = Offset(sOrigin, 45.0f, 0.0f);
+    sYawStart = player->actor.shape.rot.y;
+    // Link arrives facing away from the castle; the hole opens over the castle, behind him.
+    Vec3f forward = V(Math_SinS(sYawStart), 0.0f, Math_CosS(sYawStart));
+    sToHole = V(-forward.x, 0.0f, -forward.z);
+    sRight = V(sToHole.z, 0.0f, -sToHole.x);
+    sHolePos = Around(3000.0f, 0.0f, 1700.0f);
+    sOrbPos = Around(70.0f, 0.0f, 2.0f);
+    sEyeH = LINK_IS_ADULT ? 50.0f : 34.0f;
+    sLinkBaseScale = player->actor.scale.x;
+    sLinkScale = sLinkBaseScale;
+    sLinkHeld = false;
+    sLinkTurned = false;
+    sLinkRotX = 0;
+    sLinkRotZ = 0;
+    sCsAction = -1;
+    sFlyers.clear();
+    ClearParticles();
 
-    Player_SetCsActionWithHaltedActors(play, nullptr, PLAYER_CSACTION_1);
+    SetLinkCsAction(play, PLAYER_CSACTION_1);
     sCamId = Play_CreateSubCamera(play);
     Play_ChangeCameraStatus(play, CAM_ID_MAIN, CAM_STAT_WAIT);
     Play_ChangeCameraStatus(play, sCamId, CAM_STAT_ACTIVE);
     Letterbox_SetSizeTarget(32);
     Interface_ChangeHudVisibilityMode(HUD_VISIBILITY_NOTHING);
-    SEQCMD_STOP_SEQUENCE(SEQ_PLAYER_BGM_MAIN, 20);
+    SEQCMD_STOP_SEQUENCE(SEQ_PLAYER_BGM_MAIN, 1);
+    SEQCMD_STOP_SEQUENCE(SEQ_PLAYER_BGM_SUB, 1);
 
-    std::lock_guard<std::mutex> lock(sNameMutex);
+    std::string saveName = SaveFileName();
+    sFinalText =
+        saveName.empty() ? "La partida ha dejado de existir." : "La partida de " + saveName + " ha dejado de existir.";
+    std::lock_guard<std::mutex> lock(sStartMutex);
     std::string name = Sanitize(sSummoner);
-    sText = name.empty() ? "" : "invocado por " + name;
+    sNameText = name.empty() ? "" : "invocado por " + name;
+    sOnEnd = sPendingEnd;
     sFrame = 0;
+}
+
+// Camera for each shot of the script.
+void UpdateCamera(PlayState* play, s32 f) {
+    Vec3f linkHead = Add(sLinkPos, V(0.0f, sEyeH, 0.0f));
+    if (f < kWarn) { // 2. calm: wide shot, Link alone with the castle behind him, slow push in
+        f32 t = Progress(f, 0, kWarn);
+        SetCamera(play, Around(0.0f, 0.0f, sEyeH), Around(Lerp(-620.0f, -430.0f, t), 120.0f, Lerp(190.0f, 130.0f, t)),
+                  55.0f);
+    } else if (f < kCrack) { // 3. the warning: medium shot from the side
+        f32 t = Progress(f, kWarn, kCrack);
+        SetCamera(play, Around(0.0f, 0.0f, sEyeH - 10.0f), Around(Lerp(-80.0f, -40.0f, t), 190.0f, 55.0f), 50.0f);
+    } else if (f < kSlow) { // 4. the crack: at ground level beyond the crack, Link in the background
+        SetCamera(play, Add(sOrbPos, V(0.0f, 14.0f, 0.0f)), Around(210.0f, 35.0f, 12.0f), 45.0f);
+    } else if (f < kAscent) { // 5. slow motion: close-up of Link's face, the particle in front of it
+        f32 t = Progress(f, kSlow, kAscent);
+        SetCamera(play, Around(10.0f, 0.0f, sEyeH + 6.0f), Around(Lerp(120.0f, 100.0f, t), 8.0f, sEyeH + 4.0f), 40.0f);
+    } else if (f < kBirth) { // 6. the ascent: follow the particle up into the sky
+        SetCamera(play, sOrbPos, Around(-220.0f, 40.0f, 45.0f), 60.0f);
+    } else if (f < kSky) { // 7. the birth: low angle from behind Link looking at the sky
+        f32 t = Progress(f, kBirth, kSky);
+        SetCamera(play, LerpV(linkHead, sHolePos, Lerp(0.55f, 0.62f, t)), Around(-150.0f, 25.0f, 18.0f), 62.0f);
+    } else if (f < kSuck) { // 8. the sky dies: slow orbit around Link
+        f32 t = Progress(f, kSky, kSuck);
+        f32 a = Lerp(-2.2f, -0.6f, t);
+        Vec3f eye = Around(cosf(a) * 330.0f, sinf(a) * 330.0f, Lerp(70.0f, 110.0f, t));
+        SetCamera(play, LerpV(linkHead, sHolePos, 0.35f), eye, 65.0f);
+    } else if (f < kResist) { // 9. the suction: three short shots of things being torn off
+        if (f < kSuck + 70) {
+            SetCamera(play, Around(600.0f, 300.0f, 300.0f), Around(-300.0f, -500.0f, 40.0f), 70.0f);
+        } else if (f < kSuck + 140) {
+            f32 t = Linear(f, kSuck + 70, kSuck + 140);
+            SetCamera(play, Around(900.0f, 0.0f, Lerp(150.0f, 600.0f, t)), Around(250.0f, 420.0f, 30.0f), 70.0f);
+        } else {
+            SetCamera(play, LerpV(linkHead, sHolePos, 0.5f), Around(-260.0f, -60.0f, 60.0f), 66.0f);
+        }
+    } else if (f < kDrag) { // 10. Link resists: low camera in front of him
+        SetCamera(play, linkHead, Add(sLinkPos, Add(Mul(sToHole, 130.0f), V(0.0f, 16.0f, 0.0f))), 52.0f);
+    } else if (f < kFar) { // 11. Link is dragged: follow him from behind until the light swallows him
+        f32 t = Linear(f, kDrag, kGone);
+        Vec3f behind = Add(sDragStart, Add(Mul(sToHole, -260.0f), V(0.0f, 70.0f, 0.0f)));
+        Vec3f chase = LerpV(behind, LerpV(sDragStart, sHolePos, 0.55f), t * t * 0.8f);
+        SetCamera(play, f < kGone ? sLinkPos : sHolePos, chase, Lerp(60.0f, 75.0f, t));
+    } else if (f < kFinal) { // 12. from far away: rise very high over the field
+        f32 t = Progress(f, kFar, kFinal);
+        Vec3f eye = Around(Lerp(-1600.0f, -4600.0f, t), Lerp(400.0f, 900.0f, t), Lerp(1800.0f, 6200.0f, t));
+        SetCamera(play, LerpV(sOrigin, sHolePos, Lerp(0.45f, 0.8f, t)), eye, 70.0f);
+    } else { // 13. the end: fixed on the hole while it fills the screen
+        Vec3f eye = Around(-4600.0f, 900.0f, 6200.0f);
+        SetCamera(play, sHolePos, eye, 70.0f);
+    }
+}
+
+void UpdateLink(PlayState* play, s32 f) {
+    Player* player = GET_PLAYER(play);
+    if (f < kWarn) {
+        sLinkPos = player->actor.world.pos;
+        return;
+    }
+    // Link turns around to see what is happening and faces the castle from then on.
+    sLinkTurned = true;
+    sLinkYaw = (s16)((s32)sYawStart + (s32)(32768.0f * Progress(f, kWarn + 20, kWarn + 70)));
+    if (f < kResist) {
+        sLinkPos = player->actor.world.pos;
+        sDragStart = sLinkPos;
+        return;
+    }
+    sLinkHeld = true;
+    if (f < kDrag) {
+        // Pulled toward the hole, he digs his heels in and slides; his feet leave the ground at the end.
+        f32 slide = 70.0f * Progress(f, kResist, kDrag);
+        f32 lift = 14.0f * Progress(f, kScream - 10, kDrag);
+        f32 shake = 2.5f * sinf((f32)f * 2.1f);
+        sLinkPos = Add(Around(slide, shake, lift), V(0.0f, 0.0f, 0.0f));
+        sDragStart = sLinkPos;
+        return;
+    }
+    // Torn off the ground, he flies spinning along a curve into the disc and shrinks into the light.
+    f32 t = powf(Linear(f, kDrag, kGone), 1.7f);
+    Vec3f control = Add(sDragStart, Add(Mul(sToHole, 700.0f), V(0.0f, 800.0f, 0.0f)));
+    sLinkPos = Bezier(sDragStart, control, sHolePos, t);
+    sLinkRotX += 0x1300;
+    sLinkRotZ += 0x0700;
+    sLinkScale = sLinkBaseScale * (1.0f - Smooth(0.55f, 1.0f, t));
+    if (sLinkScale < 0.0001f) {
+        sLinkScale = 0.0001f;
+    }
+}
+
+void UpdateLinkActions(PlayState* play, s32 f) {
+    if (f == kWarn + 20) {
+        SetLinkCsAction(play, PLAYER_CSACTION_81); // looks around
+    } else if (f == kCrack + 10) {
+        SetLinkCsAction(play, PLAYER_CSACTION_5); // startled
+    } else if (f == kAscent + 10) {
+        SetLinkCsAction(play, PLAYER_CSACTION_79); // looks up
+    } else if (f == kResist) {
+        SetLinkCsAction(play, PLAYER_CSACTION_74); // braces, arms up
+    } else if (f == kDrag) {
+        SetLinkCsAction(play, PLAYER_CSACTION_86); // thrown back
+    }
+}
+
+void UpdateSound(PlayState* play, s32 f) {
+    Player* player = GET_PLAYER(play);
+    if (f == kWarn) {
+        StartQuake(play, 1, kCrack - kWarn + 30);
+        PlaySfx(NA_SE_EV_BLOCKSINK_GANON, 0.7f);
+    }
+    if (f == kCrack) {
+        PlaySfx(NA_SE_EV_GROUND_GATE_OPEN);
+        PlaySfx(NA_SE_EV_FALL_DOWN_DIRT);
+    }
+    // Heartbeat during the slow motion; everything else falls silent.
+    if (f >= kSlow && f < kAscent && (f - kSlow) % 18 == 0) {
+        PlaySfx(NA_SE_EV_STONE_BOUND, 0.8f);
+    }
+    if (f == kName) {
+        PlaySfx(NA_SE_EV_FANTOM_WARP_L);
+    }
+    if (f == kAscent) {
+        PlaySfx(NA_SE_EV_WARP_HOLE);
+    }
+    if (f == kBirth) {
+        PlaySfx(NA_SE_IT_BOMB_EXPLOSION);
+        PlaySfx(NA_SE_EV_LIGHTNING);
+        StartQuake(play, 4, kSuck - kBirth);
+    }
+    if (f == kBirth + 25) {
+        PlaySfx(NA_SE_EN_GANON_LAUGH);
+    }
+    if (f == kSuck) {
+        StartQuake(play, 8, kGone - kSuck);
+    }
+    if (f == kScream && player != nullptr) {
+        Player_PlaySfx(&player->actor, LINK_IS_ADULT ? NA_SE_VO_LI_FALL_L : NA_SE_VO_LI_FALL_L_KID);
+    }
+    if (f == kFar) {
+        StartQuake(play, 3, kFinal - kFar);
+        PlaySfx(NA_SE_EV_EARTHQUAKE_LAST);
+    }
+    // Rumble from the warning on, wind once the sky dies; both cut dead when Link disappears.
+    bool rumble = (f >= kWarn && f < kSlow) || (f >= kBirth && f < kGone) || (f >= kFar + 10 && f < kFinal);
+    if (rumble) {
+        PlaySfx(NA_SE_EV_EARTHQUAKE, f >= kFar ? 0.6f : 1.0f);
+    }
+    if (f >= kSky && f < kGone) {
+        PlaySfx(NA_SE_EV_WIND_TRAP, 0.4f + 0.6f * Progress(f, kSky, kSuck));
+    }
+}
+
+void UpdateWorld(PlayState* play, s32 f) {
+    // The sky goes dark and purple; later the land fades into the cosmic fog.
+    f32 dark = Progress(f, kBirth, kSuck);
+    f32 dissolve = Progress(f, kFar, kFinal);
+    for (s32 i = 0; i < 3; i++) {
+        play->envCtx.adjAmbientColor[i] = (s16)(-130.0f * dark - 60.0f * dissolve);
+        play->envCtx.adjLight1Color[i] = (s16)(-150.0f * dark - 60.0f * dissolve);
+        f32 fog = (i == 2 ? -70.0f : -150.0f) * dark - 80.0f * dissolve;
+        play->envCtx.adjFogColor[i] = (s16)fog;
+    }
+    play->envCtx.adjFogNear = (s16)(-40.0f * dark - 300.0f * dissolve);
+    play->envCtx.fillScreen = dark > 0.0f;
+    play->envCtx.screenFillColor[0] = 30;
+    play->envCtx.screenFillColor[1] = 0;
+    play->envCtx.screenFillColor[2] = 60;
+    play->envCtx.screenFillColor[3] = (u8)(80.0f * dark + 40.0f * dissolve);
+
+    // Debris and actors.
+    if (f >= kSuck && f < kFar) {
+        SpawnParticles(f < kResist ? 6 : 3, sOrigin, 150.0f, 1700.0f, 1.0f);
+        if ((f - kSuck) % 6 == 0) {
+            GrabActors(play, f, 2, 2500.0f);
+        }
+    } else if (f >= kFar && f < kFinal - 40) {
+        SpawnParticles(9, sOrigin, 600.0f, 5000.0f, 3.5f);
+        if ((f - kFar) % 4 == 0) {
+            GrabActors(play, f, 3, 9000.0f);
+        }
+    }
+    UpdateParticles(f);
+    UpdateFlyers(play, f);
 }
 
 void UpdateCinematic(PlayState* play) {
     s32 f = sFrame;
-    f32 eyeH = LINK_IS_ADULT ? 50.0f : 34.0f;
+    UpdateLink(play, f);
+    UpdateLinkActions(play, f);
+    if (f < kVoid) {
+        UpdateCamera(play, f);
+    }
+    // The particle: peeks out of the crack, rises slowly in front of Link, then shoots up to the hole.
+    if (f >= kSlow && f < kAscent) {
+        sOrbPos = Around(40.0f, 0.0f, Lerp(4.0f, sEyeH + 30.0f, Linear(f, kSlow, kAscent)));
+    } else if (f >= kAscent && f < kBirth) {
+        f32 t = Linear(f, kAscent, kBirth);
+        sOrbPos = LerpV(Around(40.0f, 0.0f, sEyeH + 30.0f), sHolePos, t * t);
+    }
+    UpdateSound(play, f);
+    UpdateWorld(play, f);
+    if (f == kGone) {
+        StopQuake();
+    }
+    sFrame++;
+}
 
-    if (f < kCrackStart) {
-        f32 t = Progress(f, 0, kCrackStart);
-        SetCamera(play, Offset(sOrigin, 0.0f, eyeH), Offset(sOrigin, Lerp(420.0f, 300.0f, t), Lerp(140.0f, 90.0f, t)));
-    } else if (f < kSlowStart) {
-        f32 t = Progress(f, kCrackStart, kSlowStart);
-        SetCamera(play, Offset(sOrigin, 45.0f, 0.0f), Offset(sOrigin, Lerp(170.0f, 140.0f, t), Lerp(45.0f, 30.0f, t)));
-    } else if (f < kAscentStart) {
-        f32 t = Progress(f, kSlowStart, kAscentStart);
-        sOrbPos = Offset(sOrigin, 45.0f, Lerp(4.0f, eyeH + 30.0f, (f32)(f - kSlowStart) / (kAscentStart - kSlowStart)));
-        SetCamera(play, Offset(sOrigin, 30.0f, eyeH), Offset(sOrigin, Lerp(120.0f, 110.0f, t), eyeH + 4.0f));
-    } else if (f < kHoleOpen) {
-        f32 t = (f32)(f - kAscentStart) / (kHoleOpen - kAscentStart);
-        Vec3f start = Offset(sOrigin, 45.0f, eyeH + 30.0f);
-        sOrbPos = { Lerp(start.x, sHolePos.x, t * t), Lerp(start.y, sHolePos.y, t * t),
-                    Lerp(start.z, sHolePos.z, t * t) };
-        SetCamera(play, sOrbPos, Offset(sOrigin, 220.0f, 40.0f));
-    } else {
-        f32 t = Progress(f, kHoleOpen, kSwallowStart);
-        Vec3f lookUp = { Lerp(sOrigin.x, sHolePos.x, 0.35f + 0.15f * t), Lerp(sOrigin.y + eyeH, sHolePos.y, 0.4f),
-                         Lerp(sOrigin.z, sHolePos.z, 0.35f + 0.15f * t) };
-        SetCamera(play, lookUp, Offset(sOrigin, Lerp(220.0f, 280.0f, t), Lerp(40.0f, 20.0f, t)));
+// Keeps Link where the cinematic wants him after his own update has run.
+void DoomOnPlayerUpdate() {
+    PlayState* play = gPlayState;
+    if (play == nullptr || sState != DoomState::Cinematic) {
+        return;
     }
-
-    if (f == 30) {
-        StartQuake(play, 1, kCrackStart + 20);
+    Player* player = GET_PLAYER(play);
+    if (player == nullptr) {
+        return;
     }
-    if (f == kOrbEmerge) {
-        PlaySfx(NA_SE_EV_GROUND_GATE_OPEN);
+    if (sLinkTurned) {
+        player->actor.shape.rot.y = sLinkYaw;
+        player->actor.world.rot.y = sLinkYaw;
     }
-    if (f == kNameShow) {
-        PlaySfx(NA_SE_EV_FANTOM_WARP_L);
-    }
-    if (f == kAscentStart) {
-        PlaySfx(NA_SE_EV_WARP_HOLE);
-    }
-    if (f == kHoleOpen) {
-        PlaySfx(NA_SE_IT_BOMB_EXPLOSION);
-        PlaySfx(NA_SE_EN_GANON_LAUGH);
-        StartQuake(play, 4, kBlackout - kHoleOpen);
-    }
-    if (f == kSwallowStart) {
-        StartQuake(play, 9, kBlackout - kSwallowStart);
-    }
-    if (f >= kCrackStart && f < kBlackout) {
-        PlaySfx(NA_SE_EV_EARTHQUAKE);
-    }
-
-    f32 dark = Progress(f, kHoleOpen, kSwallowStart);
-    for (s32 i = 0; i < 3; i++) {
-        play->envCtx.adjAmbientColor[i] = (s16)(-140.0f * dark);
-        play->envCtx.adjLight1Color[i] = (s16)(-160.0f * dark);
-        play->envCtx.adjFogColor[i] = (s16)(i == 2 ? -60.0f * dark : -150.0f * dark);
-    }
-    f32 black = Progress(f, kSwallowStart + 40, kBlackout);
-    play->envCtx.fillScreen = dark > 0.0f;
-    play->envCtx.screenFillColor[0] = (u8)Lerp(40.0f, 0.0f, black);
-    play->envCtx.screenFillColor[1] = 0;
-    play->envCtx.screenFillColor[2] = (u8)Lerp(70.0f, 0.0f, black);
-    play->envCtx.screenFillColor[3] = (u8)Lerp(90.0f * dark, 255.0f, black);
-
-    if (++sFrame >= kEnd) {
-        if (sQuakeIdx >= 0) {
-            Quake_RemoveFromIdx(sQuakeIdx);
-            sQuakeIdx = -1;
-        }
-        sState = DoomState::ToHouse;
-        sArrived = false;
-        Warp(play, ENTR_LINKS_HOUSE_CHILD_SPAWN, TRANS_TYPE_FADE_BLACK);
+    if (sLinkHeld) {
+        player->actor.world.pos = sLinkPos;
+        player->actor.velocity = V(0.0f, 0.0f, 0.0f);
+        player->actor.speedXZ = 0.0f;
+        player->actor.shape.rot.x = sLinkRotX;
+        player->actor.shape.rot.z = sLinkRotZ;
+        player->actor.scale = V(sLinkScale, sLinkScale, sLinkScale);
     }
 }
 
@@ -363,7 +1086,7 @@ static void DrawCinematic() {
     if (play == nullptr || sState != DoomState::Cinematic) {
         return;
     }
-    BuildMeshes();
+    BuildStaticMeshes();
     s32 f = sFrame;
     f32 time = (f32)f;
 
@@ -375,47 +1098,64 @@ static void DrawCinematic() {
     gDPSetCombineLERP(dl++, 0, 0, 0, SHADE, SHADE, 0, PRIMITIVE, 0, 0, 0, 0, SHADE, SHADE, 0, PRIMITIVE, 0);
     gSPLoadGeometryMode(dl++, G_ZBUFFER | G_SHADE | G_SHADING_SMOOTH);
 
-    if (f >= kCrackStart && f < kAscentStart + 20) {
-        f32 grow = Progress(f, kCrackStart, kOrbEmerge);
-        f32 fade = 1.0f - Progress(f, kAscentStart, kAscentStart + 20);
-        DrawDisc(dl, play, sOrbVtx, Offset(sOrigin, 45.0f, 1.5f), 0.35f * grow * (1.0f + 0.08f * sinf(time * 0.7f)),
-                 time * 0.05f, true, (u8)(255 * fade), 0);
+    if (f < kFinal + 60) {
+        DrawHole(dl, play, f);
     }
-    if (f >= kOrbEmerge && f < kHoleOpen) {
-        f32 grown = f >= kAscentStart ? 0.12f + 0.3f * Progress(f, kAscentStart, kHoleOpen) : 0.12f;
-        DrawDisc(dl, play, sOrbVtx, sOrbPos, Progress(f, kOrbEmerge, kSlowStart) * grown, 0.0f, false, 255, 1);
+    // The crack on the ground.
+    if (f >= kCrack && f < kBirth) {
+        f32 grow = Progress(f, kCrack, kCrack + 50);
+        f32 fade = 1.0f - Progress(f, kAscent + 20, kBirth);
+        DrawMesh(dl, play, sCrackVtx, Around(70.0f, 0.0f, 1.5f), 0.4f * grow * (1.0f + 0.08f * sinf(time * 0.7f)),
+                 time * 0.01f, Orient::Flat, ToU8(255.0f * fade), 0);
     }
-    if (f >= kHoleOpen) {
-        f32 open = Progress(f, kHoleOpen, kHoleOpen + 40);
-        f32 swallow = Progress(f, kSwallowStart, kBlackout);
-        f32 scale = 6.0f * open + 40.0f * swallow * swallow;
-        DrawDisc(dl, play, sSwirlVtx, sHolePos, scale, time * 0.06f, false, 255, 2);
-        DrawDisc(dl, play, sSwirlVtx, sHolePos, scale * 0.85f, -time * 0.09f, false, 200, 3);
-        DrawDisc(dl, play, sHoleVtx, sHolePos, scale, 0.0f, false, 255, 4);
+    // The black particle.
+    if (f >= kCrack + 40 && f < kBirth) {
+        f32 size = f < kAscent ? 0.12f * Progress(f, kCrack + 40, kSlow) : 0.12f + 0.3f * Linear(f, kAscent, kBirth);
+        DrawMesh(dl, play, sOrbVtx, sOrbPos, size, 0.0f, Orient::Billboard, 255, 1);
     }
+    // The flash when the hole is born.
+    if (f >= kBirth && f < kBirth + 40) {
+        f32 t = Linear(f, kBirth, kBirth + 40);
+        DrawMesh(dl, play, sFlashVtx, sHolePos, 2.0f + 14.0f * t, 0.0f, Orient::Billboard, ToU8(255.0f * (1.0f - t)),
+                 2);
+    }
+    // The light that swallows Link.
+    if (f >= kGone - 25 && f < kGone + 20) {
+        f32 t = Linear(f, kGone - 25, kGone + 20);
+        DrawMesh(dl, play, sFlashVtx, sHolePos, HoleScale(f) * 1.6f, 0.0f, Orient::Billboard,
+                 ToU8(200.0f * sinf(t * (f32)M_PI)), 3);
+    }
+    DrawParticles(dl, play);
     POLY_XLU_DISP = dl;
 
-    if (!sText.empty() || f >= kNameShow) {
-        f32 show = Progress(f, kNameShow, kNameShow + 15) * (1.0f - Progress(f, kAscentStart + 10, kAscentStart + 30));
-        if (show > 0.0f) {
-            Gfx* o = OVERLAY_DISP;
-            gDPPipeSync(o++);
-            gDPSetOtherMode(o++,
-                            G_AD_DISABLE | G_CD_DISABLE | G_CK_NONE | G_TC_FILT | G_TF_BILERP | G_TT_NONE | G_TL_TILE |
-                                G_TD_CLAMP | G_TP_NONE | G_CYC_1CYCLE | G_PM_NPRIMITIVE,
-                            G_AC_NONE | G_ZS_PRIM | G_RM_XLU_SURF | G_RM_XLU_SURF2);
-            gDPSetCombineLERP(o++, 0, 0, 0, PRIMITIVE, TEXEL0, 0, PRIMITIVE, 0, 0, 0, 0, PRIMITIVE, TEXEL0, 0,
-                              PRIMITIVE, 0);
-            u8 a = (u8)(255.0f * show);
-            DrawText(o, "DOOM", SCREEN_WIDTH / 2.0f + 2.0f, 152.0f, 3.0f, { 0, 0, 0, a });
-            DrawText(o, "DOOM", SCREEN_WIDTH / 2.0f, 150.0f, 3.0f, { 190, 90, 255, a });
-            if (!sText.empty()) {
-                DrawText(o, sText, SCREEN_WIDTH / 2.0f + 1.0f, 201.0f, 1.0f, { 0, 0, 0, a });
-                DrawText(o, sText, SCREEN_WIDTH / 2.0f, 200.0f, 1.0f, { 255, 255, 255, a });
-            }
-            OVERLAY_DISP = o;
+    Gfx* o = OVERLAY_DISP;
+    // Black screen at the end.
+    f32 black = Progress(f, kFinal + 60, kVoid);
+    if (black > 0.0f) {
+        o = Gfx_SetupDL_57(o);
+        gDPSetPrimColor(o++, 0, 0, 0, 0, 0, ToU8(255.0f * black));
+        gDPSetAlphaDither(o++, G_AD_DISABLE);
+        gDPSetColorDither(o++, G_CD_DISABLE);
+        gDPFillWideRectangle(o++, OTRGetRectDimensionFromLeftEdge(0.0f), 0,
+                             OTRGetRectDimensionFromRightEdge(SCREEN_WIDTH), SCREEN_HEIGHT);
+    }
+    // "DOOM / invocado por ..." during the slow motion.
+    f32 show = Progress(f, kName, kName + 15) * (1.0f - Progress(f, kAscent - 20, kAscent));
+    if (show > 0.0f) {
+        SetupTextMode(o);
+        u8 a = ToU8(255.0f * show);
+        DrawTextShadowed(o, "DOOM", 150.0f, 3.0f, { 190, 90, 255, a });
+        if (!sNameText.empty()) {
+            DrawTextShadowed(o, sNameText, 200.0f, 1.0f, { 255, 255, 255, a });
         }
     }
+    // The final text, read in silence.
+    f32 last = Progress(f, kTextIn, kTextIn + 30) * (1.0f - Progress(f, kEnd - 25, kEnd - 5));
+    if (last > 0.0f) {
+        SetupTextMode(o);
+        DrawTextShadowed(o, sFinalText, 112.0f, 0.85f, { 230, 220, 255, ToU8(255.0f * last) });
+    }
+    OVERLAY_DISP = o;
     CLOSE_DISPS(play->state.gfxCtx);
 }
 
@@ -424,6 +1164,15 @@ namespace {
 void RestoreHud() {
     Letterbox_SetSizeTarget(0);
     Interface_ChangeHudVisibilityMode(HUD_VISIBILITY_ALL);
+}
+
+void ResetCinematicState() {
+    StopQuake();
+    sCamId = CAM_ID_NONE;
+    sLinkHeld = false;
+    sLinkTurned = false;
+    sFlyers.clear();
+    ClearParticles();
 }
 
 void Abort(PlayState* play) {
@@ -436,12 +1185,31 @@ void Abort(PlayState* play) {
     if (play != nullptr) {
         RestoreHud();
     }
-    if (sQuakeIdx >= 0) {
-        Quake_RemoveFromIdx(sQuakeIdx);
-    }
-    sQuakeIdx = -1;
-    sCamId = CAM_ID_NONE;
+    ResetCinematicState();
+    sOnEnd = nullptr;
     sState = DoomState::Idle;
+}
+
+void FinishCinematic(PlayState* play) {
+    DoomEndFunc onEnd = sOnEnd;
+    sOnEnd = nullptr;
+    ResetCinematicState();
+    // Keep the screen black while the game leaves the field.
+    play->envCtx.fillScreen = true;
+    play->envCtx.screenFillColor[0] = 0;
+    play->envCtx.screenFillColor[1] = 0;
+    play->envCtx.screenFillColor[2] = 0;
+    play->envCtx.screenFillColor[3] = 255;
+    if (onEnd != nullptr) {
+        // The screen stays black; the ending (erasing the file) takes the game back to the title screen.
+        sState = DoomState::Idle;
+        RestoreHud();
+        onEnd();
+        return;
+    }
+    sState = DoomState::ToHouse;
+    sArrived = false;
+    Warp(play, ENTR_LINKS_HOUSE_CHILD_SPAWN, TRANS_TYPE_FADE_BLACK);
 }
 
 void OnFrame() {
@@ -458,6 +1226,7 @@ void OnFrame() {
         case DoomState::Pending:
             if (GameIsFree(play) && !IsBossScene(play->sceneNum)) {
                 PlaySfx(NA_SE_SY_WHITE_OUT_T);
+                SEQCMD_STOP_SEQUENCE(SEQ_PLAYER_BGM_MAIN, 20);
                 sState = DoomState::ToField;
                 sArrived = false;
                 Warp(play, ENTR_HYRULE_FIELD_PAST_BRIDGE_SPAWN, TRANS_TYPE_FADE_WHITE);
@@ -476,11 +1245,14 @@ void OnFrame() {
                 Abort(play);
                 break;
             }
+            if (sFrame >= kEnd) {
+                FinishCinematic(play);
+                break;
+            }
             UpdateCinematic(play);
             break;
         case DoomState::ToHouse:
             if (sArrived && play->sceneNum == SCENE_LINKS_HOUSE && play->transitionTrigger == TRANS_TRIGGER_OFF) {
-                sCamId = CAM_ID_NONE;
                 sFrame = 0;
                 RestoreHud();
                 sState = DoomState::WakeUp;
@@ -524,20 +1296,31 @@ void DoomOnSceneInit(int16_t sceneNum) {
 void RegisterDoom() {
     COND_HOOK(OnGameFrameUpdate, true, OnFrame);
     COND_HOOK(OnSceneInit, true, DoomOnSceneInit);
+    COND_HOOK(OnPlayerUpdate, true, DoomOnPlayerUpdate);
     COND_HOOK(OnPlayDrawEnd, true, DrawCinematic);
 }
 
 static RegisterShipInitFunc initFunc(RegisterDoom);
 
+bool Queue(const char* summoner, DoomEndFunc onEnd) {
+    DoomState expected = DoomState::Idle;
+    if (!sState.compare_exchange_strong(expected, DoomState::Pending)) {
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(sStartMutex);
+    sSummoner = summoner != nullptr ? summoner : "";
+    sPendingEnd = onEnd;
+    return true;
+}
+
 } // namespace
 
 extern "C" void Doom_Start(const char* summoner) {
-    DoomState expected = DoomState::Idle;
-    if (!sState.compare_exchange_strong(expected, DoomState::Pending)) {
-        return;
-    }
-    std::lock_guard<std::mutex> lock(sNameMutex);
-    sSummoner = summoner != nullptr ? summoner : "";
+    Queue(summoner, nullptr);
+}
+
+extern "C" void Doom_StartWithEnding(const char* summoner, DoomEndFunc onEnd) {
+    Queue(summoner, onEnd);
 }
 
 extern "C" int Doom_IsActive(void) {
