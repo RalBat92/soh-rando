@@ -9,6 +9,8 @@
 #include <string>
 #include <vector>
 
+#include <spdlog/spdlog.h>
+
 #include "soh/Enhancements/game-interactor/GameInteractor.h"
 #include "soh/ShipInit.hpp"
 #include "soh/ShipUtils.h"
@@ -90,6 +92,7 @@ struct Chunk {
     s32 startFrame;
     s32 duration;
     f32 lift;
+    bool stone; // a block of the Castle Town wall, not a piece of ground
     bool alive;
 };
 
@@ -151,6 +154,7 @@ std::vector<Vtx> sOrbVtx;
 std::vector<Vtx> sCrackVtx;     // dark cracks, ordered from the center out so they can grow
 std::vector<Vtx> sCrackGlowVtx; // violet light from inside the crack
 std::vector<Vtx> sChunkVtx;
+std::vector<Vtx> sStoneVtx;
 std::vector<Vtx> sScarVtx;
 std::vector<Vtx> sFlashVtx;
 std::vector<Vtx> sParticleVtx;
@@ -161,6 +165,7 @@ std::array<Scar, kMaxScars> sScars;
 // Where the crack opens and the particle comes out: in front of Link and a little to his side, so it never hides
 // his face.
 Vec3f sCrackPos;
+Vec3f sSpawnPos; // where Link arrived, in front of the Castle Town wall
 
 // ---------------------------------------------------------------- math helpers
 
@@ -402,7 +407,7 @@ void BuildStaticMeshes() {
         };
         for (s32 i = 0; i < 8; i++) {
             f32 a = tau * i / 8.0f + 0.5f * rnd();
-            grow(cosf(a) * 30.0f, sinf(a) * 30.0f, a, Lerp(9.0f, 14.0f, rnd()), 0.0f, Lerp(150.0f, 260.0f, rnd()), 0);
+            grow(cosf(a) * 30.0f, sinf(a) * 30.0f, a, Lerp(18.0f, 26.0f, rnd()), 0.0f, Lerp(150.0f, 260.0f, rnd()), 0);
         }
         std::sort(segs.begin(), segs.end(), [](const Seg& p, const Seg& q) { return p.d < q.d; });
         // The pit: black center with a dark grey rim.
@@ -416,9 +421,20 @@ void BuildStaticMeshes() {
             f32 dx = sg.x1 - sg.x0, dy = sg.y1 - sg.y0;
             f32 l = sqrtf(dx * dx + dy * dy) + 0.001f;
             f32 px = -dy / l, py = dx / l;
+            // The lit lip of the cut on one side, then the dark inside of the crack.
+            Color_RGBA8 lip = Rgba(150.0f, 125.0f, 95.0f, 230.0f);
+            Color_RGBA8 lipEdge = Rgba(120.0f, 98.0f, 72.0f, 0.0f);
+            f32 lw0 = sg.w0 * 0.55f, lw1 = sg.w1 * 0.55f;
+            sCrackVtx.push_back(
+                MakeVtx(sg.x0 + px * (sg.w0 * 0.5f + lw0), sg.y0 + py * (sg.w0 * 0.5f + lw0), 0, lipEdge));
+            sCrackVtx.push_back(
+                MakeVtx(sg.x1 + px * (sg.w1 * 0.5f + lw1), sg.y1 + py * (sg.w1 * 0.5f + lw1), 0, lipEdge));
+            sCrackVtx.push_back(MakeVtx(sg.x1 + px * sg.w1 * 0.5f, sg.y1 + py * sg.w1 * 0.5f, 0, lip));
+            sCrackVtx.push_back(MakeVtx(sg.x0 + px * sg.w0 * 0.5f, sg.y0 + py * sg.w0 * 0.5f, 0, lip));
             Color_RGBA8 c = Rgba(10.0f, 6.0f, 16.0f, 250.0f);
-            sCrackVtx.push_back(MakeVtx(sg.x0 + px * sg.w0 * 0.5f, sg.y0 + py * sg.w0 * 0.5f, 0, c));
-            sCrackVtx.push_back(MakeVtx(sg.x1 + px * sg.w1 * 0.5f, sg.y1 + py * sg.w1 * 0.5f, 0, c));
+            Color_RGBA8 deep = Rgba(40.0f, 18.0f, 60.0f, 250.0f);
+            sCrackVtx.push_back(MakeVtx(sg.x0 + px * sg.w0 * 0.5f, sg.y0 + py * sg.w0 * 0.5f, 0, deep));
+            sCrackVtx.push_back(MakeVtx(sg.x1 + px * sg.w1 * 0.5f, sg.y1 + py * sg.w1 * 0.5f, 0, deep));
             sCrackVtx.push_back(MakeVtx(sg.x1 - px * sg.w1 * 0.5f, sg.y1 - py * sg.w1 * 0.5f, 0, c));
             sCrackVtx.push_back(MakeVtx(sg.x0 - px * sg.w0 * 0.5f, sg.y0 - py * sg.w0 * 0.5f, 0, c));
         }
@@ -455,6 +471,28 @@ void BuildStaticMeshes() {
         }
         quad(-bottom, yBottom, -bottom, bottom, yBottom, -bottom, bottom, yBottom, bottom, -bottom, yBottom, bottom,
              rock, rock, rock, rock);
+    }
+
+    // A block torn out of the Castle Town wall: light grey stone, darker on the sides and below.
+    {
+        Color_RGBA8 light = Rgba(190.0f, 186.0f, 170.0f, 255.0f);
+        Color_RGBA8 mid = Rgba(150.0f, 146.0f, 132.0f, 255.0f);
+        Color_RGBA8 dark = Rgba(98.0f, 94.0f, 86.0f, 255.0f);
+        const f32 h = 50.0f;
+        const f32 px[8] = { -h, h, h, -h, -h, h, h, -h };
+        const f32 py[8] = { h, h, h, h, -h, -h, -h, -h };
+        const f32 pz[8] = { -h, -h, h, h, -h, -h, h, h };
+        const s32 faces[6][4] = { { 0, 1, 2, 3 }, { 4, 5, 6, 7 }, { 0, 1, 5, 4 },
+                                  { 1, 2, 6, 5 }, { 2, 3, 7, 6 }, { 3, 0, 4, 7 } };
+        const Color_RGBA8 faceColor[6] = { light, dark, mid, light, mid, dark };
+        for (s32 i = 0; i < 6; i++) {
+            for (s32 k = 0; k < 4; k++) {
+                s32 v = faces[i][k];
+                // Slightly uneven corners so it reads as broken masonry.
+                f32 j = 1.0f + 0.12f * sinf((f32)(v * 7 + i));
+                sStoneVtx.push_back(MakeVtx(px[v] * j, py[v] * j, pz[v] * j, faceColor[i]));
+            }
+        }
     }
 
     // The scar a piece leaves in the ground: an uneven black hole with a faint violet edge.
@@ -1031,8 +1069,33 @@ void SpawnChunk(PlayState* play, s32 f, f32 rMin, f32 rMax, f32 sizeMin, f32 siz
         c.startFrame = f;
         c.duration = duration + (s32)Rand(-20.0f, 30.0f);
         c.lift = Rand(500.0f, 1400.0f);
+        c.stone = false;
         c.alive = true;
         AddScar(V(x, y + 2.0f, z), size * 0.75f);
+        return;
+    }
+}
+
+// Breaks a block off the Castle Town wall behind Link's arrival point (the castle itself is not in this map).
+void SpawnWallBlock(s32 f) {
+    for (Chunk& c : sChunks) {
+        if (c.alive) {
+            continue;
+        }
+        f32 side = Rand(-900.0f, 900.0f);
+        f32 up = Rand(60.0f, 650.0f);
+        c.start = V(sSpawnPos.x - sToHole.x * 260.0f + sRight.x * side, sSpawnPos.y + up,
+                    sSpawnPos.z - sToHole.z * 260.0f + sRight.z * side);
+        c.pos = c.start;
+        f32 size = Rand(60.0f, 180.0f);
+        c.size = V(size * Rand(0.8f, 1.4f), size * Rand(0.5f, 0.9f), size * Rand(0.6f, 1.0f));
+        c.rot = { 0, (s16)Rand(-32000.0f, 32000.0f), 0 };
+        c.spin = { (s16)Rand(-0x500, 0x500), (s16)Rand(-0x300, 0x300), (s16)Rand(-0x500, 0x500) };
+        c.startFrame = f;
+        c.duration = 150 + (s32)Rand(-20.0f, 30.0f);
+        c.lift = Rand(300.0f, 900.0f);
+        c.stone = true;
+        c.alive = true;
         return;
     }
 }
@@ -1084,9 +1147,11 @@ void BeginCinematic(PlayState* play) {
     sToHole = forward;
     sRight = V(sToHole.z, 0.0f, -sToHole.x);
     sOrigin = player->actor.world.pos;
-    for (f32 step = 700.0f; step >= 300.0f; step -= 200.0f) {
+    sSpawnPos = sOrigin;
+    for (f32 step = 1300.0f; step >= 300.0f; step -= 200.0f) {
         f32 x = sOrigin.x + forward.x * step, z = sOrigin.z + forward.z * step, y;
-        if (FloorAt(play, x, z, sOrigin.y + 400.0f, &y)) {
+        if (FloorAt(play, x, z, sOrigin.y + 1500.0f, &y) && fabsf(y - sSpawnPos.y) < 400.0f) {
+            SPDLOG_INFO("[DOOM] moved {:.0f} units into the field", step);
             sOrigin = V(x, y, z);
             player->actor.world.pos = sOrigin;
             player->actor.prevPos = sOrigin;
@@ -1094,8 +1159,14 @@ void BeginCinematic(PlayState* play) {
             break;
         }
     }
+    // Signposts stood in the middle of the shots: take them out of the scene (they come back when the map reloads).
+    for (Actor* a = play->actorCtx.actorLists[ACTORCAT_PROP].head; a != nullptr; a = a->next) {
+        if (a->id == ACTOR_EN_KANBAN && Math_Vec3f_DistXYZ(&a->world.pos, &sOrigin) < 2500.0f) {
+            Actor_Kill(a);
+        }
+    }
     sHolePos = Around(3200.0f, 0.0f, 2100.0f);
-    sCrackPos = Around(45.0f, 24.0f, 0.0f);
+    sCrackPos = Around(42.0f, 4.0f, 0.0f);
     sOrbPos = Add(sCrackPos, V(0.0f, 2.0f, 0.0f));
     sEyeH = LINK_IS_ADULT ? 50.0f : 34.0f;
     sLinkBaseScale = player->actor.scale.x;
@@ -1139,10 +1210,16 @@ void UpdateCamera(PlayState* play, s32 f) {
         f32 t = Progress(f, kWarn, kCrack);
         SetCamera(play, Around(0.0f, 0.0f, sEyeH - 10.0f), Around(Lerp(-80.0f, -40.0f, t), 190.0f, 55.0f), 50.0f);
     } else if (f < kSlow) { // 4. the crack: at ground level beyond the crack, Link in the background
-        SetCamera(play, Add(sCrackPos, V(0.0f, 10.0f, 0.0f)), Around(230.0f, 60.0f, 14.0f), 45.0f);
+        f32 t = Progress(f, kCrack, kSlow);
+        SetCamera(play, Add(sCrackPos, V(0.0f, 6.0f, 0.0f)),
+                  Around(Lerp(200.0f, 160.0f, t), 70.0f, Lerp(110.0f, 85.0f, t)), 50.0f);
     } else if (f < kAscent) { // 5. slow motion: close-up of Link's face, the particle in front of it
+        // Close, three quarters from the front and to his side, like when Navi talks to Link: his face and the
+        // particle rising in front of it are both in the shot.
         f32 t = Progress(f, kSlow, kAscent);
-        SetCamera(play, Around(10.0f, 0.0f, sEyeH + 6.0f), Around(Lerp(120.0f, 100.0f, t), 8.0f, sEyeH + 4.0f), 40.0f);
+        Vec3f at = LerpV(Around(0.0f, 0.0f, sEyeH + 4.0f), sOrbPos, 0.45f);
+        SetCamera(play, at, Around(Lerp(70.0f, 62.0f, t), Lerp(-62.0f, -55.0f, t), sEyeH + Lerp(14.0f, 22.0f, t)),
+                  45.0f);
     } else if (f < kBirth) { // 6. the ascent: follow the particle up into the sky
         SetCamera(play, sOrbPos, Around(-220.0f, 40.0f, 45.0f), 60.0f);
     } else if (f < kSky) { // 7. the birth: low angle from behind Link looking at the sky
@@ -1156,9 +1233,11 @@ void UpdateCamera(PlayState* play, s32 f) {
     } else if (f < kResist) { // 9. the suction: three short shots of things being torn off
         if (f < kSuck + 70) {
             SetCamera(play, Around(600.0f, 300.0f, 300.0f), Around(-300.0f, -500.0f, 40.0f), 70.0f);
-        } else if (f < kSuck + 140) {
+        } else if (f < kSuck + 140) { // the Castle Town wall breaks apart block by block
             f32 t = Linear(f, kSuck + 70, kSuck + 140);
-            SetCamera(play, Around(900.0f, 0.0f, Lerp(150.0f, 600.0f, t)), Around(250.0f, 420.0f, 30.0f), 70.0f);
+            Vec3f wall = V(sSpawnPos.x - sToHole.x * 260.0f, sSpawnPos.y + Lerp(200.0f, 420.0f, t),
+                           sSpawnPos.z - sToHole.z * 260.0f);
+            SetCamera(play, wall, Around(260.0f, Lerp(380.0f, 300.0f, t), 60.0f), 72.0f);
         } else {
             SetCamera(play, LerpV(linkHead, sHolePos, 0.5f), Around(-260.0f, -60.0f, 60.0f), 66.0f);
         }
@@ -1319,6 +1398,9 @@ void UpdateWorld(PlayState* play, s32 f) {
         if ((f - kSuck) % 4 == 0) {
             SpawnChunk(play, f, 250.0f, 1800.0f, 50.0f, 170.0f, 110);
         }
+        if (f >= kSuck + 50 && (f - kSuck) % 2 == 0) {
+            SpawnWallBlock(f);
+        }
     } else if (f >= kFar && f < kFinal - 40) {
         SpawnParticles(9, sOrigin, 600.0f, 5000.0f, 3.5f);
         if ((f - kFar) % 4 == 0) {
@@ -1326,6 +1408,9 @@ void UpdateWorld(PlayState* play, s32 f) {
         }
         if ((f - kFar) % 2 == 0) {
             SpawnChunk(play, f, 700.0f, 6500.0f, 250.0f, 900.0f, 170);
+        }
+        if ((f - kFar) % 5 == 0) {
+            SpawnWallBlock(f);
         }
     }
     UpdateParticles(f);
@@ -1343,10 +1428,10 @@ void UpdateCinematic(PlayState* play) {
     // The particle: peeks out of the crack, rises slowly in front of Link, then shoots up to the hole.
     // The particle comes out of the crack beside Link and rises slowly next to his face, then shoots up to the sky.
     if (f >= kSlow && f < kAscent) {
-        sOrbPos = Add(sCrackPos, V(0.0f, Lerp(4.0f, sEyeH + 12.0f, Linear(f, kSlow, kAscent)), 0.0f));
+        sOrbPos = Add(sCrackPos, V(0.0f, Lerp(4.0f, sEyeH + 6.0f, Linear(f, kSlow, kAscent)), 0.0f));
     } else if (f >= kAscent && f < kBirth) {
         f32 t = Linear(f, kAscent, kBirth);
-        sOrbPos = LerpV(Add(sCrackPos, V(0.0f, sEyeH + 12.0f, 0.0f)), sHolePos, t * t);
+        sOrbPos = LerpV(Add(sCrackPos, V(0.0f, sEyeH + 6.0f, 0.0f)), sHolePos, t * t);
     }
     UpdateSound(play, f);
     UpdateWorld(play, f);
@@ -1409,8 +1494,9 @@ void DrawChunks(Gfx*& dl, PlayState* play) {
             Matrix_RotateZYX(c.rot.x, c.rot.y, c.rot.z, MTXMODE_APPLY);
             Matrix_Scale(c.size.x * k, c.size.y * k, c.size.z * k, MTXMODE_APPLY);
             gSPMatrix(dl++, MATRIX_NEWMTX(play->state.gfxCtx), G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_MODELVIEW);
-            for (size_t v = 0; v + 3 < sChunkVtx.size(); v += 4) {
-                gSPVertex(dl++, (uintptr_t)&sChunkVtx[v], 4, 0);
+            std::vector<Vtx>& mesh = c.stone ? sStoneVtx : sChunkVtx;
+            for (size_t v = 0; v + 3 < mesh.size(); v += 4) {
+                gSPVertex(dl++, (uintptr_t)&mesh[v], 4, 0);
                 gSP2Triangles(dl++, 0, 1, 2, 0, 0, 2, 3, 0);
             }
             ::FrameInterpolation_RecordCloseChild();
@@ -1458,11 +1544,18 @@ static void DrawCinematic() {
     // The crack on the ground: it spreads out from a dark pit, with violet light from inside. It stays open.
     if (f >= kCrack) {
         f32 spread = Progress(f, kCrack, kCrack + 70);
-        size_t quads = 40 + (size_t)((sCrackVtx.size() / 4 - 40) * spread);
+        size_t quads = 40 + 2 * (size_t)((sCrackVtx.size() / 4 - 40) / 2 * spread);
         Vec3f at = Add(sCrackPos, V(0.0f, 1.5f, 0.0f));
         f32 glow = 0.5f + 0.15f * sinf(time * 0.6f);
+        // Drawn without the depth test: the ground is not flat and would otherwise cut the crack into thin lines.
+        gDPPipeSync(dl++);
+        gDPSetRenderMode(dl++, G_RM_XLU_SURF, G_RM_XLU_SURF2);
+        gSPLoadGeometryMode(dl++, G_SHADE | G_SHADING_SMOOTH);
         DrawMesh(dl, play, sCrackGlowVtx, at, glow * Progress(f, kCrack, kCrack + 20), 0.0f, Orient::Flat, 200, 4);
-        DrawMesh(dl, play, sCrackVtx, Add(at, V(0.0f, 0.5f, 0.0f)), 0.42f, 0.3f, Orient::Flat, 255, 0, quads);
+        DrawMesh(dl, play, sCrackVtx, Add(at, V(0.0f, 0.5f, 0.0f)), 0.5f, 0.3f, Orient::Flat, 255, 0, quads);
+        gDPPipeSync(dl++);
+        gDPSetRenderMode(dl++, G_RM_ZB_XLU_SURF, G_RM_ZB_XLU_SURF2);
+        gSPLoadGeometryMode(dl++, G_ZBUFFER | G_SHADE | G_SHADING_SMOOTH);
     }
     // The black particle, small, beside Link's face.
     if (f >= kCrack + 40 && f < kBirth) {
@@ -1559,6 +1652,8 @@ void Abort(PlayState* play) {
 
 void FinishCinematic(PlayState* play) {
     DoomEndFunc onEnd = sOnEnd;
+    SPDLOG_INFO("[DOOM] cinematic finished; {}",
+                onEnd != nullptr ? "running its ending (erase)" : "test version, waking Link");
     sOnEnd = nullptr;
     ResetCinematicState();
     // Keep the screen black while the game leaves the field.
@@ -1608,6 +1703,7 @@ void OnFrame() {
             break;
         case DoomState::Cinematic:
             if (play->sceneNum != SCENE_HYRULE_FIELD) {
+                SPDLOG_WARN("[DOOM] left Hyrule Field mid-cinematic; aborted, nothing erased");
                 sCamId = CAM_ID_NONE;
                 Abort(play);
                 break;
@@ -1672,8 +1768,11 @@ static RegisterShipInitFunc initFunc(RegisterDoom);
 bool Queue(const char* summoner, DoomEndFunc onEnd) {
     DoomState expected = DoomState::Idle;
     if (!sState.compare_exchange_strong(expected, DoomState::Pending)) {
+        SPDLOG_INFO("[DOOM] already running, request ignored");
         return false;
     }
+    SPDLOG_INFO("[DOOM] queued by '{}' ({})", summoner != nullptr ? summoner : "",
+                onEnd != nullptr ? "erases the save at the end" : "test version, nothing erased");
     std::lock_guard<std::mutex> lock(sStartMutex);
     sSummoner = summoner != nullptr ? summoner : "";
     sPendingEnd = onEnd;
