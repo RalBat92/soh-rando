@@ -1,5 +1,6 @@
 ﻿#include "SohMenu.h"
 #include <soh/Enhancements/enhancementTypes.h>
+#include "soh/Enhancements/Doom/Doom.h"
 #include "soh/Enhancements/SwitchAge.h"
 #include "soh/Enhancements/AdultMasks.h"
 #include "soh/Enhancements/BunnyHood.h"
@@ -856,6 +857,11 @@ void SohMenu::AddMenuEnhancements() {
         .CVar(CVAR_ENHANCEMENT("HideSheathWithoutSword"))
         .RaceDisable(false)
         .Options(CheckboxOptions().Tooltip("Adult Link carries no sheath on his back when he has no sword equipped."));
+    AddWidget(path, "Unleash DOOM", WIDGET_BUTTON)
+        .RaceDisable(true)
+        .Callback([](WidgetInfo& info) { Doom_Start(""); })
+        .Options(ButtonOptions().Tooltip("Plays the DOOM cinematic: a black hole swallows Hyrule and Link wakes up in "
+                                         "his house. Nothing is lost and the game is not saved."));
     AddWidget(path, "Draw Distance", WIDGET_SEPARATOR_TEXT).RaceDisable(false);
     AddWidget(path, "Increase Actor Draw Distance: %dx", WIDGET_CVAR_SLIDER_INT)
         .CVar(CVAR_ENHANCEMENT("DisableDrawDistance"))
