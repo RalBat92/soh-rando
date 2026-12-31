@@ -19,6 +19,8 @@ extern "C" {
 #include "seqcmd.h"
 extern PlayState* gPlayState;
 extern SaveContext gSaveContext;
+void FrameInterpolation_RecordOpenChild(const void* a, int b);
+void FrameInterpolation_RecordCloseChild(void);
 }
 
 namespace {
@@ -132,7 +134,7 @@ void DrawDisc(Gfx*& dl, PlayState* play, std::vector<Vtx>& vtx, Vec3f pos, f32 s
     if (scale <= 0.0f || alpha == 0) {
         return;
     }
-    FrameInterpolation_RecordOpenChild(&sState, id);
+    ::FrameInterpolation_RecordOpenChild(&sState, id);
     Matrix_Translate(pos.x, pos.y, pos.z, MTXMODE_NEW);
     if (flat) {
         Matrix_RotateX(-(f32)M_PI / 2.0f, MTXMODE_APPLY);
@@ -147,7 +149,7 @@ void DrawDisc(Gfx*& dl, PlayState* play, std::vector<Vtx>& vtx, Vec3f pos, f32 s
         gSPVertex(dl++, (uintptr_t)&vtx[i], 4, 0);
         gSP2Triangles(dl++, 0, 1, 2, 0, 0, 2, 3, 0);
     }
-    FrameInterpolation_RecordCloseChild();
+    ::FrameInterpolation_RecordCloseChild();
 }
 
 std::string Sanitize(const std::string& in) {
