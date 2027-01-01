@@ -31,7 +31,7 @@ int16_t OTRGetRectDimensionFromLeftEdge(float v);
 int16_t OTRGetRectDimensionFromRightEdge(float v);
 }
 
-// DOOM: the end of Hyrule. A ~2 minute cinematic in Hyrule Field: a black particle rises in front of Link, opens a
+// DOOM: the end of Hyrule. A ~2:15 cinematic in Hyrule Field: a black particle rises in front of Link, opens a
 // black hole over the castle, and the hole swallows the field, its actors and Link. See the plan "DOOM, El fin de
 // Hyrule".
 
@@ -79,7 +79,9 @@ struct TourStop {
     f32 scaleTo;
     f32 lookForward; // what the camera frames, besides the hole
     f32 lookUp;
-    f32 blockForwardMin; // where pieces of houses, walls and roofs break off
+    f32 eyeUpFrom; // camera height over the spawn point (lower in the caves)
+    f32 eyeUpTo;
+    f32 blockForwardMin; // where pieces of houses, walls and rock break off
     f32 blockForwardMax;
     f32 blockSide;
     f32 blockUpMin;
@@ -88,14 +90,17 @@ struct TourStop {
     f32 blockSizeMax;
 };
 
-// The game picks the night, or adult ruins, version of each place by itself.
+// The game picks the adult version of each place by itself. Goron City and Zora's Domain are caves: the hole is kept
+// inside the cave (see PlaceTourHole).
 constexpr TourStop kTourStops[] = {
-    { ENTR_MARKET_SOUTH_EXIT, "Market", 2200.0f, 1500.0f, 8.0f, 10.0f, 900.0f, 250.0f, 300.0f, 1500.0f, 700.0f, 40.0f,
-      480.0f, 50.0f, 150.0f },
-    { ENTR_KAKARIKO_VILLAGE_FRONT_GATE, "Kakariko", 2600.0f, 1700.0f, 8.5f, 11.0f, 1100.0f, 300.0f, 400.0f, 2000.0f,
-      1100.0f, 40.0f, 620.0f, 60.0f, 170.0f },
-    { ENTR_CASTLE_GROUNDS_SOUTH_EXIT, "Hyrule Castle", 4200.0f, 2600.0f, 11.0f, 14.0f, 2500.0f, 700.0f, 1800.0f,
-      3800.0f, 1200.0f, 150.0f, 1300.0f, 120.0f, 330.0f },
+    { ENTR_KAKARIKO_VILLAGE_FRONT_GATE, "Kakariko", 2600.0f, 1900.0f, 6.5f, 8.5f, 1100.0f, 300.0f, 220.0f, 320.0f,
+      400.0f, 2000.0f, 1100.0f, 40.0f, 620.0f, 50.0f, 140.0f },
+    { ENTR_GORON_CITY_UPPER_EXIT, "Goron City", 1100.0f, 250.0f, 3.0f, 4.0f, 700.0f, 0.0f, 150.0f, 230.0f, 300.0f,
+      1400.0f, 900.0f, 0.0f, 500.0f, 40.0f, 120.0f },
+    { ENTR_ZORAS_DOMAIN_ENTRANCE, "Zora's Domain", 1300.0f, 450.0f, 3.0f, 4.0f, 800.0f, 100.0f, 150.0f, 230.0f, 300.0f,
+      1500.0f, 900.0f, 0.0f, 500.0f, 40.0f, 120.0f },
+    { ENTR_CASTLE_GROUNDS_SOUTH_EXIT, "Hyrule Castle", 4200.0f, 2800.0f, 9.0f, 11.5f, 2500.0f, 700.0f, 220.0f, 320.0f,
+      1800.0f, 3800.0f, 1200.0f, 150.0f, 1300.0f, 100.0f, 280.0f },
 };
 constexpr s32 kTourCount = (s32)(sizeof(kTourStops) / sizeof(kTourStops[0]));
 constexpr s32 kTourShot = 120;         // frames filmed in each place (6 s)
@@ -185,6 +190,14 @@ s32 sTourFrame = 0;
 s32 sTourWait = 0;
 bool sTourDone = false;
 f32 sHoleScaleOverride = -1.0f; // the tour sets the hole's size directly
+f32 sTourScaleFit = 1.0f;       // shrinks the hole where a cave is too small for it
+// The whole cinematic happens at night, so the hole stands out; the player's real time of day comes back at the end
+// and before each new place loads (so each place keeps its daytime people).
+constexpr u16 kNightTime = 0x0600; // about 2 AM; under 0xAAB so the sky and the light follow it at once
+u16 sSavedDayTime = 0;
+bool sNightSaved = false;
+std::vector<Vtx> sCrackGroundVtx; // the crack laid over the real ground around sCrackPos
+std::vector<Vtx> sCrackGlowGroundVtx;
 
 std::vector<Vtx> sNebulaVtx;
 std::vector<Vtx> sGlowVtx;
@@ -449,7 +462,7 @@ void BuildStaticMeshes() {
         };
         for (s32 i = 0; i < 8; i++) {
             f32 a = tau * i / 8.0f + 0.5f * rnd();
-            grow(cosf(a) * 30.0f, sinf(a) * 30.0f, a, Lerp(18.0f, 26.0f, rnd()), 0.0f, Lerp(150.0f, 260.0f, rnd()), 0);
+            grow(cosf(a) * 30.0f, sinf(a) * 30.0f, a, Lerp(11.0f, 16.0f, rnd()), 0.0f, Lerp(150.0f, 260.0f, rnd()), 0);
         }
         std::sort(segs.begin(), segs.end(), [](const Seg& p, const Seg& q) { return p.d < q.d; });
         // The pit: black center with a dark grey rim.
@@ -464,9 +477,10 @@ void BuildStaticMeshes() {
             f32 l = sqrtf(dx * dx + dy * dy) + 0.001f;
             f32 px = -dy / l, py = dx / l;
             // The lit lip of the cut on one side, then the dark inside of the crack.
-            Color_RGBA8 lip = Rgba(150.0f, 125.0f, 95.0f, 230.0f);
-            Color_RGBA8 lipEdge = Rgba(120.0f, 98.0f, 72.0f, 0.0f);
-            f32 lw0 = sg.w0 * 0.55f, lw1 = sg.w1 * 0.55f;
+            // Dim colours: the crack is seen at night and is not lit by the game's lights.
+            Color_RGBA8 lip = Rgba(62.0f, 54.0f, 46.0f, 220.0f);
+            Color_RGBA8 lipEdge = Rgba(50.0f, 44.0f, 38.0f, 0.0f);
+            f32 lw0 = sg.w0 * 0.4f, lw1 = sg.w1 * 0.4f;
             sCrackVtx.push_back(
                 MakeVtx(sg.x0 + px * (sg.w0 * 0.5f + lw0), sg.y0 + py * (sg.w0 * 0.5f + lw0), 0, lipEdge));
             sCrackVtx.push_back(
@@ -474,7 +488,7 @@ void BuildStaticMeshes() {
             sCrackVtx.push_back(MakeVtx(sg.x1 + px * sg.w1 * 0.5f, sg.y1 + py * sg.w1 * 0.5f, 0, lip));
             sCrackVtx.push_back(MakeVtx(sg.x0 + px * sg.w0 * 0.5f, sg.y0 + py * sg.w0 * 0.5f, 0, lip));
             Color_RGBA8 c = Rgba(10.0f, 6.0f, 16.0f, 250.0f);
-            Color_RGBA8 deep = Rgba(40.0f, 18.0f, 60.0f, 250.0f);
+            Color_RGBA8 deep = Rgba(34.0f, 14.0f, 52.0f, 250.0f);
             sCrackVtx.push_back(MakeVtx(sg.x0 + px * sg.w0 * 0.5f, sg.y0 + py * sg.w0 * 0.5f, 0, deep));
             sCrackVtx.push_back(MakeVtx(sg.x1 + px * sg.w1 * 0.5f, sg.y1 + py * sg.w1 * 0.5f, 0, deep));
             sCrackVtx.push_back(MakeVtx(sg.x1 - px * sg.w1 * 0.5f, sg.y1 - py * sg.w1 * 0.5f, 0, c));
@@ -1001,8 +1015,9 @@ bool IsFlying(Actor* actor) {
 }
 
 // Trees, rocks, bushes, enemies and other loose things near Link are torn off and thrown into the hole.
-void GrabActors(PlayState* play, s32 f, s32 maxNew, f32 maxDist) {
-    static const s32 kCats[] = { ACTORCAT_PROP, ACTORCAT_ENEMY, ACTORCAT_NPC, ACTORCAT_MISC, ACTORCAT_ITEMACTION };
+void GrabActors(PlayState* play, s32 f, s32 maxNew, f32 maxDist, bool frontOnly = false) {
+    // People first, so they are seen flying before the props run out.
+    static const s32 kCats[] = { ACTORCAT_NPC, ACTORCAT_ENEMY, ACTORCAT_PROP, ACTORCAT_MISC, ACTORCAT_ITEMACTION };
     Player* player = GET_PLAYER(play);
     for (s32 cat : kCats) {
         for (Actor* a = play->actorCtx.actorLists[cat].head; a != nullptr && maxNew > 0; a = a->next) {
@@ -1018,6 +1033,10 @@ void GrabActors(PlayState* play, s32 f, s32 maxNew, f32 maxDist) {
             }
             Vec3f pos = a->world.pos;
             if (Math_Vec3f_DistXYZ(&pos, &sOrigin) > maxDist) {
+                continue;
+            }
+            // In the tour the camera looks ahead from the spawn point: only what is in front of it is worth taking.
+            if (frontOnly && (pos.x - sOrigin.x) * sToHole.x + (pos.z - sOrigin.z) * sToHole.z < 100.0f) {
                 continue;
             }
             Flyer fl;
@@ -1183,6 +1202,41 @@ f32 ChunkShrink(const Chunk& c) {
 
 // ---------------------------------------------------------------- the cinematic
 
+void ForceNight() {
+    if (!sNightSaved) {
+        sSavedDayTime = gSaveContext.dayTime;
+        sNightSaved = true;
+    }
+    gSaveContext.dayTime = kNightTime;
+    gSaveContext.skyboxTime = kNightTime;
+}
+
+void RestoreDayTime() {
+    if (sNightSaved) {
+        gSaveContext.dayTime = sSavedDayTime;
+        gSaveContext.skyboxTime = sSavedDayTime;
+    }
+}
+
+// Lays a flat mesh (drawn with Orient::Flat at `at`, `scale`, `roll`) over the real ground: each corner gets the height
+// of the floor under it, so the crack follows the slope and Link, standing on it, hides it like any ground.
+void FitToGround(PlayState* play, const std::vector<Vtx>& in, std::vector<Vtx>& out, Vec3f at, f32 scale, f32 roll,
+                 f32 lift) {
+    out = in;
+    f32 c = cosf(roll), sn = sinf(roll);
+    for (Vtx& v : out) {
+        f32 x = v.v.ob[0], y = v.v.ob[1];
+        // Same order as DrawMesh: scale, turn around Z, then lie flat (local y goes to -z, local z goes up).
+        f32 xr = (x * c - y * sn) * scale, yr = (x * sn + y * c) * scale;
+        f32 floorY;
+        if (!FloorAt(play, at.x + xr, at.z - yr, at.y + 200.0f, &floorY) || fabsf(floorY - at.y) > 120.0f) {
+            floorY = at.y;
+        }
+        f32 z = (floorY + lift - at.y) / scale;
+        v.v.ob[2] = (s16)std::clamp(z, -32000.0f, 32000.0f);
+    }
+}
+
 // Puts the cinematic's origin, hole and crack in the field. Runs at the start, and again when the tour comes back.
 void PlaceInField(PlayState* play) {
     Player* player = GET_PLAYER(play);
@@ -1212,7 +1266,24 @@ void PlaceInField(PlayState* play) {
         }
     }
     sHolePos = Around(3200.0f, 0.0f, 2100.0f);
+    // It is night during the cinematic: no Stalchildren coming out of the ground around Link.
+    for (s32 cat = 0; cat < ACTORCAT_MAX; cat++) {
+        for (Actor* a = play->actorCtx.actorLists[cat].head; a != nullptr; a = a->next) {
+            if (a->id == ACTOR_EN_ENCOUNT1 || a->id == ACTOR_EN_SKB) {
+                Actor_Kill(a);
+            }
+        }
+    }
     sCrackPos = Around(42.0f, 4.0f, 0.0f);
+    {
+        f32 floorY;
+        if (FloorAt(play, sCrackPos.x, sCrackPos.z, sCrackPos.y + 200.0f, &floorY)) {
+            sCrackPos.y = floorY;
+        }
+    }
+    BuildStaticMeshes();
+    FitToGround(play, sCrackVtx, sCrackGroundVtx, Add(sCrackPos, V(0.0f, 2.0f, 0.0f)), 0.5f, 0.3f, 2.5f);
+    FitToGround(play, sCrackGlowVtx, sCrackGlowGroundVtx, Add(sCrackPos, V(0.0f, 1.5f, 0.0f)), 0.55f, 0.0f, 1.5f);
     sOrbPos = Add(sCrackPos, V(0.0f, 2.0f, 0.0f));
     sFlyers.clear();
     ClearParticles();
@@ -1427,20 +1498,19 @@ void UpdateSound(PlayState* play, s32 f) {
 
 // Darkness of the dead sky, fade of the land into the cosmic fog, and the hole's golden light.
 void ApplyEnv(PlayState* play, f32 dark, f32 dissolve, f32 golden) {
+    // The scene is simply at night (ForceNight): no colour filter over it. The land only loses a little light as
+    // the hole grows, and the hole's golden light falls on Link while he resists.
     static const f32 kGold[3] = { 1.0f, 0.65f, 0.15f };
     for (s32 i = 0; i < 3; i++) {
-        play->envCtx.adjAmbientColor[i] = (s16)(-130.0f * dark - 60.0f * dissolve + 120.0f * golden * kGold[i]);
-        play->envCtx.adjLight1Color[i] = (s16)(-150.0f * dark - 60.0f * dissolve + 200.0f * golden * kGold[i]);
-        f32 fog = (i == 2 ? -70.0f : -150.0f) * dark - 80.0f * dissolve;
-        play->envCtx.adjFogColor[i] = (s16)fog;
+        play->envCtx.adjAmbientColor[i] = (s16)(-25.0f * dark - 20.0f * dissolve + 110.0f * golden * kGold[i]);
+        play->envCtx.adjLight1Color[i] = (s16)(-30.0f * dark - 20.0f * dissolve + 190.0f * golden * kGold[i]);
+        play->envCtx.adjFogColor[i] = 0;
     }
-    play->envCtx.adjFogNear = (s16)(-40.0f * dark - 300.0f * dissolve);
-    play->envCtx.fillScreen = dark > 0.0f;
-    play->envCtx.screenFillColor[0] = 30;
-    play->envCtx.screenFillColor[1] = 0;
-    play->envCtx.screenFillColor[2] = 60;
-    play->envCtx.screenFillColor[3] = (u8)((80.0f * dark + 40.0f * dissolve) * (1.0f - 0.6f * golden));
+    play->envCtx.adjFogNear = 0;
+    play->envCtx.fillScreen = false;
 }
+
+void SpawnRealProp(PlayState* play, s32 f, f32 fwdMin, f32 fwdMax, f32 side);
 
 void UpdateWorld(PlayState* play, s32 f) {
     // The sky goes dark and purple; later the land fades into the cosmic fog.
@@ -1448,6 +1518,7 @@ void UpdateWorld(PlayState* play, s32 f) {
     f32 dissolve = Progress(f, kFar, kFinal);
     // While Link resists and is dragged, the hole's golden light falls on him so he can be seen.
     f32 golden = Progress(f, kResist - 30, kResist + 10) * (1.0f - Progress(f, kGone, kFar));
+    ForceNight();
     ApplyEnv(play, dark, dissolve, golden);
 
     // Debris and actors.
@@ -1460,6 +1531,9 @@ void UpdateWorld(PlayState* play, s32 f) {
         }
         if ((f - kSuck) % 4 == 0) {
             SpawnChunk(play, f, 250.0f, 1800.0f, 50.0f, 170.0f, 110);
+        }
+        if ((f - kSuck) % 5 == 2) {
+            SpawnRealProp(play, f, -1200.0f, 1500.0f, 1500.0f);
         }
         if (f >= kSuck + 50 && (f - kSuck) % 2 == 0) {
             SpawnWallBlock(f);
@@ -1535,10 +1609,61 @@ void SpawnBuildingBlock(PlayState* play, s32 f, const TourStop& st) {
     }
 }
 
+// Real rocks and bushes of the game, torn out and thrown into the hole (only where the scene has them loaded;
+// otherwise nothing spawns and the stone blocks do the job).
+void SpawnRealProp(PlayState* play, s32 f, f32 fwdMin, f32 fwdMax, f32 side) {
+    static const s16 kProps[] = { ACTOR_EN_ISHI, ACTOR_EN_KUSA, ACTOR_OBJ_TSUBO };
+    f32 fwd = Rand(fwdMin, fwdMax);
+    f32 sd = Rand(-side, side);
+    f32 x = sOrigin.x + sToHole.x * fwd + sRight.x * sd;
+    f32 z = sOrigin.z + sToHole.z * fwd + sRight.z * sd;
+    f32 y;
+    if (!FloorAt(play, x, z, sOrigin.y + 1500.0f, &y)) {
+        return;
+    }
+    s16 id = kProps[(s32)Rand(0.0f, 2.99f)];
+    Actor* a = Actor_Spawn(&play->actorCtx, play, id, x, y, z, 0, (s16)Rand(-32000.0f, 32000.0f), 0, 0);
+    if (a == nullptr) {
+        return;
+    }
+    Flyer fl;
+    fl.actor = a;
+    fl.start = V(x, y, z);
+    fl.scale = a->scale;
+    fl.startFrame = f + (s32)Rand(4.0f, 14.0f);
+    fl.duration = (s32)Rand(60.0f, 100.0f);
+    fl.spinX = (s16)Rand(-0x900, 0x900);
+    fl.spinZ = (s16)Rand(-0x900, 0x900);
+    sFlyers.push_back(fl);
+}
+
+// Keeps the hole inside the open space of the place: in a cave it would hide behind the rock, so it is moved in front
+// of the first wall or ceiling between the camera and where it should hang, and made smaller to fit.
+void PlaceTourHole(PlayState* play, const TourStop& st) {
+    Vec3f from = Around(0.0f, 0.0f, st.eyeUpFrom);
+    Vec3f want = Around(st.holeForward, 0.0f, st.holeUp);
+    Vec3f hit;
+    CollisionPoly* poly = nullptr;
+    s32 bgId = 0;
+    sHolePos = want;
+    sTourScaleFit = 1.0f;
+    if (BgCheck_EntityLineTest1(&play->colCtx, &from, &want, &hit, &poly, true, true, true, true, &bgId)) {
+        Vec3f d = V(want.x - from.x, want.y - from.y, want.z - from.z);
+        f32 full = Length(d);
+        Vec3f h = V(hit.x - from.x, hit.y - from.y, hit.z - from.z);
+        f32 k = Clamp01(Length(h) * 0.7f / (full + 0.001f));
+        sHolePos = LerpV(from, want, k);
+        sTourScaleFit = std::max(0.35f, k);
+        SPDLOG_INFO("[DOOM] tour: hole moved in front of the walls of {} ({:.0f}%)", st.name, k * 100.0f);
+    }
+}
+
 // Starts the load of the next place of the tour, or of the field once all of them were seen.
 void WarpToNextStop(PlayState* play) {
     // The camera stays as it is under the white fade; the scene change takes it away.
     StopQuake();
+    // The place loads with the player's own time of day (so its people are there), and turns to night on arrival.
+    RestoreDayTime();
     sArrived = false;
     sTourWait = 0;
     if (sTourIndex < kTourCount) {
@@ -1562,7 +1687,8 @@ void StartTourStop(PlayState* play) {
     sRight = V(sToHole.z, 0.0f, -sToHole.x);
     sOrigin = player->actor.world.pos;
     sSpawnPos = sOrigin;
-    sHolePos = Around(st.holeForward, 0.0f, st.holeUp);
+    ForceNight();
+    PlaceTourHole(play, st);
     sFlyers.clear();
     ClearParticles();
     ClearChunks();
@@ -1575,7 +1701,7 @@ void StartTourStop(PlayState* play) {
     sLinkRotZ = 0;
     sTourFrame = 0;
     sFrame = kTourBase;
-    sHoleScaleOverride = st.scaleFrom;
+    sHoleScaleOverride = st.scaleFrom * sTourScaleFit;
     sState = DoomState::Tour;
     StartQuake(play, 6, kTourShot + 10);
     PlaySfx(NA_SE_EV_EARTHQUAKE_LAST);
@@ -1591,21 +1717,26 @@ void UpdateTour(PlayState* play) {
     f32 t = Linear(tf, 0, kTourShot);
     s32 f = kTourBase + tf;
     sFrame = f;
-    sHoleScaleOverride = Lerp(st.scaleFrom, st.scaleTo, t);
+    sHoleScaleOverride = Lerp(st.scaleFrom, st.scaleTo, t) * sTourScaleFit;
+    ForceNight();
     // Wide shot over the place from just in front of Link's spawn, pushing in and tilting up toward the hole.
-    Vec3f eye = Around(Lerp(80.0f, 260.0f, t), Lerp(60.0f, -60.0f, t), Lerp(220.0f, 320.0f, t));
+    Vec3f eye = Around(Lerp(80.0f, 260.0f, t), Lerp(60.0f, -60.0f, t), Lerp(st.eyeUpFrom, st.eyeUpTo, t));
     Vec3f at = LerpV(Around(st.lookForward, 0.0f, st.lookUp), sHolePos, Lerp(0.25f, 0.5f, t));
     SetCamera(play, at, eye, 72.0f);
     ApplyEnv(play, 1.0f, 0.25f * t, 0.0f);
-    // People, animals and loose things fly first; the ground tears and the buildings come apart piece by piece.
-    SpawnParticles(6, sOrigin, 150.0f, 1600.0f, 1.2f);
+    // People fly first, in front of the camera; then real rocks, bushes and pots, the ground and pieces of the
+    // buildings.
+    SpawnParticles(5, sOrigin, 150.0f, 1600.0f, 1.0f);
+    if (tf % 3 == 0) {
+        GrabActors(play, f, tf < 70 ? 2 : 1, 4000.0f, true);
+    }
+    if (tf % 3 == 1) {
+        SpawnRealProp(play, f, st.blockForwardMin * 0.5f, st.blockForwardMax * 0.7f, st.blockSide);
+    }
+    if (tf % 6 == 0) {
+        SpawnChunk(play, f, 200.0f, 1500.0f, 40.0f, 130.0f, 100);
+    }
     if (tf % 4 == 0) {
-        GrabActors(play, f, 3, 4000.0f);
-    }
-    if (tf % 5 == 0) {
-        SpawnChunk(play, f, 200.0f, 1500.0f, 50.0f, 160.0f, 100);
-    }
-    if (tf % 2 == 0) {
         SpawnBuildingBlock(play, f, st);
     }
     PlaySfx(NA_SE_EV_EARTHQUAKE);
@@ -1677,7 +1808,7 @@ void DrawChunks(Gfx*& dl, PlayState* play) {
         gDPPipeSync(dl++);
         gDPSetRenderMode(dl++, G_RM_ZB_OPA_SURF, G_RM_ZB_OPA_SURF2);
         gDPSetCombineLERP(dl++, SHADE, 0, PRIMITIVE, 0, 0, 0, 0, SHADE, SHADE, 0, PRIMITIVE, 0, 0, 0, 0, SHADE);
-        gDPSetPrimColor(dl++, 0, 0, 235, 205, 175, 255);
+        gDPSetPrimColor(dl++, 0, 0, 150, 138, 128, 255); // dimmed: night
         for (s32 i = 0; i < kMaxChunks; i++) {
             const Chunk& c = sChunks[i];
             if (!c.alive) {
@@ -1748,15 +1879,13 @@ static void DrawCinematic() {
         size_t quads = 40 + 2 * (size_t)((sCrackVtx.size() / 4 - 40) / 2 * spread);
         Vec3f at = Add(sCrackPos, V(0.0f, 1.5f, 0.0f));
         f32 glow = 0.5f + 0.15f * sinf(time * 0.6f);
-        // Drawn without the depth test: the ground is not flat and would otherwise cut the crack into thin lines.
-        gDPPipeSync(dl++);
-        gDPSetRenderMode(dl++, G_RM_XLU_SURF, G_RM_XLU_SURF2);
-        gSPLoadGeometryMode(dl++, G_SHADE | G_SHADING_SMOOTH);
-        DrawMesh(dl, play, sCrackGlowVtx, at, glow * Progress(f, kCrack, kCrack + 20), 0.0f, Orient::Flat, 200, 4);
-        DrawMesh(dl, play, sCrackVtx, Add(at, V(0.0f, 0.5f, 0.0f)), 0.5f, 0.3f, Orient::Flat, 255, 0, quads);
-        gDPPipeSync(dl++);
-        gDPSetRenderMode(dl++, G_RM_ZB_XLU_SURF, G_RM_ZB_XLU_SURF2);
-        gSPLoadGeometryMode(dl++, G_ZBUFFER | G_SHADE | G_SHADING_SMOOTH);
+        // Laid over the real ground and drawn with depth: Link, standing in front, hides it like any ground.
+        (void)at;
+        f32 glowIn = glow * Progress(f, kCrack, kCrack + 20);
+        DrawMesh(dl, play, sCrackGlowGroundVtx, Add(sCrackPos, V(0.0f, 1.5f, 0.0f)), 0.55f, 0.0f, Orient::Flat,
+                 ToU8(200.0f * Clamp01(glowIn * 1.5f)), 4);
+        DrawMesh(dl, play, sCrackGroundVtx, Add(sCrackPos, V(0.0f, 2.0f, 0.0f)), 0.5f, 0.3f, Orient::Flat, 255, 0,
+                 quads);
     }
     // The black particle, small, beside Link's face.
     if (f >= kCrack + 40 && f < kBirth) {
@@ -1844,6 +1973,8 @@ void Abort(PlayState* play) {
         player->actor.shape.rot.z = 0;
     }
     sHoleScaleOverride = -1.0f;
+    RestoreDayTime();
+    sNightSaved = false;
     if (play != nullptr && sCamId != CAM_ID_NONE) {
         Play_ClearCamera(play, sCamId);
         Play_ChangeCameraStatus(play, CAM_ID_MAIN, CAM_STAT_ACTIVE);
@@ -1864,6 +1995,8 @@ void FinishCinematic(PlayState* play) {
                 onEnd != nullptr ? "running its ending (erase)" : "test version, waking Link");
     sOnEnd = nullptr;
     ResetCinematicState();
+    RestoreDayTime();
+    sNightSaved = false;
     // Keep the screen black while the game leaves the field.
     play->envCtx.fillScreen = true;
     play->envCtx.screenFillColor[0] = 0;
@@ -1903,6 +2036,9 @@ void OnFrame() {
             }
             break;
         case DoomState::ToField:
+            if (sArrived) {
+                ForceNight();
+            }
             if (sArrived && play->sceneNum == SCENE_HYRULE_FIELD && play->transitionTrigger == TRANS_TRIGGER_OFF &&
                 play->csCtx.state == CS_STATE_IDLE && GET_PLAYER(play) != nullptr) {
                 sState = DoomState::Cinematic;
@@ -1930,6 +2066,9 @@ void OnFrame() {
             break;
         case DoomState::TourWarp:
             // Start while the white is still fading in, so Link is never seen standing there.
+            if (sArrived) {
+                ForceNight();
+            }
             if (sArrived && GET_PLAYER(play) != nullptr) {
                 if (play->csCtx.state == CS_STATE_IDLE) {
                     StartTourStop(play);
@@ -1980,6 +2119,9 @@ void OnFrame() {
 void DoomOnSceneInit(int16_t sceneNum) {
     switch (sState.load()) {
         case DoomState::ToField:
+            sArrived = true;
+            ForceNight();
+            break;
         case DoomState::ToHouse:
             sArrived = true;
             break;
@@ -1988,6 +2130,7 @@ void DoomOnSceneInit(int16_t sceneNum) {
             sCamId = CAM_ID_NONE;
             sQuakeIdx = -1;
             sArrived = true;
+            ForceNight(); // night from the first frame, under the white fade
             break;
         case DoomState::Cinematic:
         case DoomState::Tour:
